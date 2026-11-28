@@ -19,7 +19,7 @@
     "release": "npm run core && node scripts/build.mjs --dist && electron-builder --win nsis --publish always"
   },
   "devDependencies": {
-    "@biomejs/biome": "^2.6.8",
+    "@biomejs/biome": "^2.6.9",
     "@types/node": "^26.6.6",
     "electron": "^45.4.1",
     "electron-builder": "^26.18.0",
