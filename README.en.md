@@ -1,112 +1,70 @@
-<div align="center">
-
 # Suflyor
 
-**Free, open-source AI interview copilot for Windows. Speech is transcribed on your own PC with Whisper, an answer to the interviewer's question arrives in about a second, and the windows stay invisible to screen sharing.**
+Suflyor listens to a call and suggests what to answer. It is built for job interviews on Windows. Speech is transcribed by whisper.cpp on your own PC. When the interviewer asks a question, the model sends a one-line thesis first and the full answer right after. Windows excludes Suflyor's windows from screen capture, so they do not show up in a screen share or a recording.
 
-[![Release](https://img.shields.io/github/v/release/Crying-Soul/ai-suflyor)](https://github.com/Crying-Soul/ai-suflyor/releases/latest)
-![Windows 10 2004+](https://img.shields.io/badge/Windows-10%202004%2B-0078D4)
-[![License: MIT](https://img.shields.io/badge/license-MIT-2ea44f)](LICENSE)
-![Rust + Electron](https://img.shields.io/badge/Rust%20%2B%20Electron-core%20%2F%20UI-B7410E)
-
-[**Download the installer**](https://github.com/Crying-Soul/ai-suflyor/releases/latest) · [Free, no API key](#free-no-api-key) · [Discussions](https://github.com/Crying-Soul/ai-suflyor/discussions) · [Русский](README.md)
+The code is MIT. You pick the model: Claude, GPT, DeepSeek, GigaChat, or a local one in Ollama.
 
 <img src=".github/media/demo.gif" alt="The interviewer asks a question, the transcript fills in word by word, a short and a full answer appear on the right" width="968">
 
-</div>
+[Download the installer](https://github.com/Crying-Soul/ai-suflyor/releases/latest) for Windows 10 2004+ and 11, x64. [Русский](README.md)
 
-> [!NOTE]
-> The interface is in Russian for now. Interviews in English work: the interviewer's speech is transcribed in English, translated into Russian in the transcript, and hints follow the language of the question. An English UI is planned.
+The interface is in Russian for now; an English UI is planned. Interviews in English already work, see below.
 
-## Features
+## How a call goes
 
-- **Live transcript.** whisper.cpp transcribes both sides on your GPU, or on the CPU without NVIDIA.
-- **Two-tier hints.** A one-line answer first, a full answer right after. Auto-answer can be toggled with a hotkey.
-- **Any model.** Claude (API key or a Claude subscription via Claude Code), GPT, Gemini, DeepSeek, Qwen, Kimi, GLM, OpenRouter, local Ollama and LM Studio, any OpenAI-compatible API.
-- **Screen + question.** Sends a snapshot of the active window to the model, e.g. a coding task on the shared screen.
-- **"What to say" and "My questions".** Ways to continue the conversation and questions to ask the interviewer.
-- **Call context.** Your resume, the job description, notes and PDFs up to ~300 pages, plus summaries of earlier calls with the same company.
-- **Privacy.** Windows are excluded from screen capture. Everything except the model request runs on your PC.
+Before the call, you fill in «Обо мне» (about me) and a folder for the company in the Calls window: your resume, the job description, notes. Files can be PDF (up to ~300 pages) or DOCX. The model reads all of it before every answer, along with summaries of earlier calls with the same company.
 
-## How it compares
-
-| | Suflyor | Cluely, Final Round AI, LockedIn AI |
-|---|---|---|
-| Source code | open, MIT | closed |
-| Speech recognition | on your PC | in the vendor's cloud |
-| Model | your choice, including local | chosen by the vendor |
-| Price | pay per token with your own key, a Claude subscription, or free with a local model | monthly subscription |
-
-<sub>Based on the vendors' public descriptions as of November 2026.</sub>
-
-## Screenshots
-
-**A coding task on a shared screen.** Ctrl+Alt+S sends the active window to the model together with the last question.
+During the call, the transcript shows both sides, one block per speaker, with the interviewer's questions highlighted. Recognition runs on an NVIDIA GPU, or on the CPU without one. A hint appears on the right on its own or on Ctrl+Alt+Space. If the interviewer shows code, Ctrl+Alt+S sends a snapshot of the active window to the model with the last question.
 
 <img src=".github/media/screen.gif" alt="The interviewer shows code on screen, a hotkey sends a snapshot to the model, an explanation of the bug appears on the right" width="1096">
 
-**An interview in English.** The question is transcribed in English and translated below it.
+In an English interview, the interviewer's speech is translated into Russian right in the transcript, technical terms stay in English. The model writes the line you say aloud in English and the notes around it in Russian.
 
 <img src=".github/media/english.gif" alt="An English question in the transcript with a translation below and a hint on the right" width="956">
 
+After the call, Suflyor writes a summary: topics, questions with your answers, agreements. The transcript and summary stay in the call's folder, and the next call with that company builds on them.
+
+## How it differs from Cluely, Final Round AI and LockedIn AI
+
+Those are closed source, transcribe in the vendor's cloud, choose the model for you, and charge a monthly subscription. Suflyor is open source and keeps speech on your PC. You choose the model and pay the provider per token with your own key, or use a Claude subscription via Claude Code, or a local model for free. Based on the vendors' public descriptions as of November 2026.
+
 ## Requirements and cost
 
-| | |
-|---|---|
-| OS | Windows 10 2004+ or Windows 11, x64 |
-| GPU | NVIDIA is optional. With it, text appears in 0.2–0.4 s (RTX 2060 SUPER, large-v3-turbo). Without it, a smaller model runs on the CPU |
-| Disk | installer ~125 MB, speech model 0.5–1.6 GB, CUDA acceleration is downloaded separately |
-| Language model | a provider API key, a Claude subscription via Claude Code, or a local model in Ollama / LM Studio |
-| Cost | the app is free. Answers are billed by the model provider: usually tens of cents per interview hour. A token and cost counter is shown in the transcript window. Local models cost nothing |
+- Windows 10 2004+ or Windows 11, x64.
+- An NVIDIA GPU is optional. With it, text appears in 0.2–0.4 s (measured on an RTX 2060 SUPER, large-v3-turbo). Without it, a smaller model runs on the CPU.
+- Disk: installer ~125 MB, speech model 0.5–1.6 GB. CUDA acceleration is downloaded separately.
+- A language model: a provider API key, a Claude subscription via Claude Code, or a local model in Ollama / LM Studio.
+
+The app is free. Answers are billed by the model provider, usually tens of cents per interview hour. A token and cost counter sits at the bottom of the transcript window. A Claude Code subscription or a local model costs nothing extra.
 
 ## Install
 
 1. Download `Suflyor-Setup-<version>.exe` from the [latest release](https://github.com/Crying-Soul/ai-suflyor/releases/latest) and run it.
-2. If Windows shows "Windows protected your PC", click **More info → Run anyway**. SmartScreen does this for apps that are not downloaded often yet. The SHA-256 is on the release page: check it with `Get-FileHash .\Suflyor-Setup-<version>.exe`.
-3. The setup window downloads the speech model and, on NVIDIA GPUs, CUDA acceleration.
+2. If Windows shows "Windows protected your PC", click More info → Run anyway. The installer is unsigned and not downloaded often yet, so SmartScreen does not know it. The SHA-256 is on the release page: check it with `Get-FileHash .\Suflyor-Setup-<version>.exe`.
+3. The readiness check («Проверка готовности») downloads the speech model and, on NVIDIA GPUs, CUDA acceleration.
 4. Connect a model: an Anthropic API key, Claude Code with a subscription, or another provider.
 
-Updates install themselves.
+Suflyor checks for updates by itself.
 
 ### Free, no API key
 
-Install [Ollama](https://ollama.com) and run `ollama pull qwen3:14b`. The model is ~9 GB and wants a GPU with 12 GB or more. On a weaker PC, use `qwen3:4b`. In the setup window, open the third tab and click the Ollama button. Nothing leaves your computer.
+Install [Ollama](https://ollama.com) and run `ollama pull qwen3:14b`. The model is ~9 GB and wants a GPU with 12 GB or more; on a weaker PC use `qwen3:4b`. In the readiness check, open the third tab and click «Подключить Ollama». With a local model nothing leaves your computer.
 
-## FAQ
+## Questions
 
-<details>
-<summary><b>Can Zoom, Teams, Google Meet or OBS see the windows?</b></summary>
+**Can Zoom, Teams, Google Meet or OBS see the windows?** No. Windows itself excludes them from screen capture (Windows 10 2004 and later), so apps that capture the screen do not see them. You can check it on your PC in the privacy settings. A phone camera pointed at the screen or a capture card still sees them.
 
-No. The windows are excluded from screen capture by Windows itself (Windows 10 2004 and later), so apps that capture the screen do not see them. You can check it on your PC in the privacy settings. This does not hide the windows from a phone camera pointed at the screen or from a capture card.
-</details>
+**Does it work without an NVIDIA GPU?** Yes. Recognition runs on the CPU with a model that keeps up with speech. A local language model without a GPU answers slowly, so use a cloud provider in that case.
 
-<details>
-<summary><b>Does it work without an NVIDIA GPU?</b></summary>
+**Where does my data go?** Audio, transcripts, notes and summaries stay on your PC (`Documents\Suflyor` by default). Only the question with the call context and, on a hotkey, a window snapshot go to the model. With Ollama or LM Studio nothing leaves your computer. API keys are encrypted with Windows data protection.
 
-Yes. Speech recognition runs on the CPU with a model that keeps up with speech. A local language model without a GPU answers slowly, so use a cloud provider in that case.
-</details>
+**Which model should I pick?** Best quality: Claude Sonnet or Opus, GPT-5. Fast hints: Claude Haiku, GPT-4.1 mini, Gemini Flash, deepseek-chat. Reasoning models (deepseek-reasoner, the o-series) answer noticeably later, which hurts in a live call.
 
-<details>
-<summary><b>Where does my data go?</b></summary>
+## Architecture and build
 
-Audio, transcripts, notes and summaries stay on your PC (`Documents\Suflyor` by default). Only the question with the call context and, on a hotkey, a window snapshot go to the model. With Ollama or LM Studio nothing leaves your computer. API keys are encrypted with Windows data protection.
-</details>
+The Rust core (`core/`) does WASAPI capture, Silero VAD, whisper.cpp over FFI, and the model clients (Anthropic Messages API, Claude Code, OpenAI-compatible Chat Completions). The Electron UI (`ui/`) has the windows, hotkeys and settings. They talk NDJSON over the core's stdio.
 
-<details>
-<summary><b>Which model should I pick?</b></summary>
-
-Best quality: Claude Sonnet or Opus, GPT-5. Fast hints: Claude Haiku, GPT-4.1 mini, Gemini Flash, deepseek-chat. Reasoning models (deepseek-reasoner, the o-series) answer noticeably later and are worse for a live call.
-</details>
-
-## Architecture
-
-- **Rust core** (`core/`): WASAPI capture, Silero VAD, whisper.cpp over FFI, and model clients for the Anthropic Messages API, Claude Code and OpenAI-compatible Chat Completions.
-- **Electron UI** (`ui/`): windows, hotkeys and settings.
-- The core and the UI talk NDJSON over the core's stdio.
-
-## Build from source
-
-Windows, Rust (stable), Node.js 24. An NVIDIA GPU is optional.
+You need Windows, Rust (stable) and Node.js 24. An NVIDIA GPU is optional.
 
 ```powershell
 powershell -ExecutionPolicy Bypass -File scripts\get-whisper.ps1 -Cuda   # whisper.cpp DLLs and a model in .\whisper
@@ -117,9 +75,8 @@ cd ui; npm install; npm start
 
 Tests: `cargo test --manifest-path core\Cargo.toml`, and in `ui/`: `npm run typecheck` and `npm test`. How to help: [CONTRIBUTING.md](CONTRIBUTING.md).
 
-## License
+## License and rules
 
 [MIT](LICENSE).
 
-> [!WARNING]
-> Recording calls without the other side's consent may be illegal, and company or platform rules may forbid assistance during an interview. Check the rules in your country and of your employer.
+Recording a call without the other side's consent may be illegal, and company or platform rules may forbid help during an interview. Check the law in your country and your employer's rules.
