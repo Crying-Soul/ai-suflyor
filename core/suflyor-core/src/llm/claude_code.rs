@@ -369,6 +369,8 @@ require("readline").createInterface({ input: process.stdin }).on("line", (l) => 
     async fn interrupt_drains_the_cancelled_turn() {
         let Some(mut s) = fake() else { return };
         s.prepare("m").unwrap();
+        // A finished turn first: node's cold start on a busy CI runner must not eat the interrupt's 3 s.
+        ask(&mut s, "up").await.unwrap();
         assert!(tokio::time::timeout(Duration::from_millis(300), ask(&mut s, "hang")).await.is_err());
         s.interrupt().await;
         assert!(!s.prepare("m").unwrap(), "interrupted in time: the process stays");
