@@ -1,6 +1,5 @@
 // Rewrites an exe's name and icon resources: what Task Manager shows for a process (Settings → Кастомизация).
-// No electron here, so tests load it. resedit comes in as an argument: the bundle needs its CJS build
-// (require), the tests its ESM one (import).
+// No electron here, so tests load it. resedit comes in as an argument from the caller.
 import type * as RE from "resedit";
 
 /** A failure with a message for the user. */
