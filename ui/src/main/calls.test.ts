@@ -22,6 +22,10 @@ test("folders, calls, files, save and migration", async () => {
   const src = path.join(data, "cv.txt");
   fs.writeFileSync(src, "x".repeat(30));
   assert.deepEqual(calls.addFiles(data, c, [src, path.join(data, "a.png")]), []);
+  const cv = path.join(data, "CV.DOCX");
+  fs.writeFileSync(cv, "zip");
+  assert.deepEqual(calls.addFiles(data, c, [cv]), [path.join(c, "files", "CV.DOCX")], "a Word file is copied and goes to extraction");
+  fs.rmSync(path.join(c, "files", "CV.DOCX"));
   calls.save(data, c, { title: "Системный дизайн", context: "Анна", glossary: [" YDB ", ""] });
 
   const n = await calls.node(data, c);

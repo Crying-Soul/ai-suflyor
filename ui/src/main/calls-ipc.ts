@@ -43,7 +43,7 @@ async function addFiles(dir: string, paths?: string[]): Promise<void> {
     const r = await dialog.showOpenDialog(wins.calls ?? BrowserWindow.getFocusedWindow()!, {
       title: "Файлы контекста",
       properties: ["openFile", "multiSelections"],
-      filters: [{ name: "Документы", extensions: ["md", "txt", "pdf"] }],
+      filters: [{ name: "Документы", extensions: ["md", "txt", "pdf", "docx"] }],
     });
     if (r.canceled) return;
     paths = r.filePaths;
@@ -58,7 +58,7 @@ async function addFiles(dir: string, paths?: string[]): Promise<void> {
 
 async function fileText(dir: string, name: string): Promise<string> {
   const p = calls.filePath(d.dataDir(), dir, name);
-  if (path.extname(p).toLowerCase() !== ".pdf") return fs.readFileSync(p, "utf8");
+  if (!calls.isDocument(p)) return fs.readFileSync(p, "utf8");
   return (await d.runCore(["extract", p], 120_000)).stdout;
 }
 

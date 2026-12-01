@@ -6,7 +6,9 @@ import path from "node:path";
 import type { CallsTree, NodeData, NodeFile, NodeKind, NodePatch, SearchHit, TranscriptLine } from "../shared/protocol";
 import { readJson, writeAtomic } from "./json-file.ts"; // .ts: node --test runs this file unbundled
 
-const CONTEXT_EXT = new Set([".md", ".txt", ".pdf"]);
+const CONTEXT_EXT = new Set([".md", ".txt", ".pdf", ".docx"]);
+/** Files whose text the core extracts into `files/.text` (`suflyor-core extract`). */
+export const isDocument = (name: string) => [".pdf", ".docx"].includes(path.extname(name).toLowerCase());
 
 /** Notes of a new node: the sections the core's prompts refer to by name. */
 export const TEMPLATES: Record<NodeKind, string> = {
@@ -110,7 +112,7 @@ export async function tree(dataDir: string): Promise<CallsTree> {
 /** Tokens the way the core counts them (characters / 3). */
 const tokens = (s: string) => Math.ceil([...s].length / 3);
 
-/** Cached PDF text, if it is not older than the PDF (the core's rule). */
+/** Cached text of a PDF or DOCX, if it is not older than the file (the core's rule). */
 async function pdfCache(file: string): Promise<string | null> {
   const cache = path.join(path.dirname(file), ".text", `${path.basename(file)}.txt`);
   try {
@@ -127,7 +129,7 @@ async function files(dir: string): Promise<NodeFile[]> {
   const list = await Promise.all(
     entries.map(async (d) => {
       const p = path.join(fdir, d.name);
-      const text = path.extname(d.name).toLowerCase() === ".pdf" ? await pdfCache(p) : await read(p);
+      const text = isDocument(d.name) ? await pdfCache(p) : await read(p);
       return { name: d.name, size: (await fsp.stat(p)).size, tokens: text === null ? null : tokens(text) };
     }),
   );
@@ -243,7 +245,7 @@ export function addToProfile(dataDir: string, call: string, fact: string): void 
   writeAtomic(summaryPath, dropSuggestion(summary, fact));
 }
 
-/** Copies files into the node; returns the PDFs that need text extraction. */
+/** Copies files into the node; returns the PDF and DOCX files that need text extraction. */
 export function addFiles(dataDir: string, dir: string, paths: string[]): string[] {
   kindOf(dataDir, dir);
   const fdir = path.join(dir, "files");
@@ -254,7 +256,7 @@ export function addFiles(dataDir: string, dir: string, paths: string[]): string[
     if (!CONTEXT_EXT.has(ext)) continue;
     const dst = path.join(fdir, path.basename(src));
     fs.copyFileSync(src, dst);
-    if (ext === ".pdf") pdfs.push(dst);
+    if (isDocument(dst)) pdfs.push(dst);
   }
   return pdfs;
 }

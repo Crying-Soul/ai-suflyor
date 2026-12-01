@@ -291,7 +291,7 @@ function filesField(n: NodeData): HTMLElement {
     list.append(li);
   }
   const add = button("Добавить файлы", "btn-ghost", async () => (await nativeDialogOk(" Файлы можно перетащить в поле без него.")) && addFiles(n));
-  box.append(list, add, el("p", "hint", "MD, TXT или PDF. Можно перетащить сюда. Текст PDF лежит рядом в files/.text и правится руками."));
+  box.append(list, add, el("p", "hint", "MD, TXT, PDF или DOCX. Можно перетащить сюда. Текст PDF и DOCX лежит рядом в files/.text и правится руками."));
   // Drop anywhere on the field.
   box.addEventListener("dragover", (e) => {
     e.preventDefault();
@@ -458,7 +458,8 @@ function view(title: string, note: string, text: string): void {
 
 async function showFile(n: NodeData, name: string): Promise<void> {
   const text = await api.calls.fileText(n.dir, name);
-  view(name, name.toLowerCase().endsWith(".pdf") ? "Текст, извлечённый из PDF. Если он кривой, поправьте файл в files/.text." : "", text);
+  const doc = /\.(pdf|docx)$/i.exec(name)?.[1].toUpperCase();
+  view(name, doc ? `Текст, извлечённый из ${doc}. Если он кривой, поправьте файл в files/.text.` : "", text);
 }
 
 async function preview(dir: string | null): Promise<void> {
