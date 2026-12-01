@@ -1,7 +1,7 @@
 import { app, BrowserWindow, clipboard, globalShortcut, ipcMain, shell } from "electron";
 import { execFile } from "node:child_process";
 import path from "node:path";
-import type { CallInfo, Command, ConfigSnapshot, CoreEvent, SaveResult, Status, HotkeyAction } from "../shared/protocol";
+import type { CallInfo, Command, ConfigSnapshot, CoreEvent, HotkeyAction, LlmCheck, LlmCheckRequest, SaveResult, Status } from "../shared/protocol";
 import { applyPlan, isTheme } from "../shared/protocol";
 import { DEFAULT_HOTKEYS } from "../shared/hotkeys";
 import * as update from "./update";
@@ -109,9 +109,9 @@ function registerHotkeys(): void {
 }
 
 /** Runs the core with extra arguments and returns its stdout (and stderr). */
-function runCore(args: string[], timeout = 10_000): Promise<{ stdout: string; stderr: string }> {
+function runCore(args: string[], timeout = 10_000, env: NodeJS.ProcessEnv = {}): Promise<{ stdout: string; stderr: string }> {
   return new Promise((resolve, reject) =>
-    execFile(coreExe, args, { cwd: rootDir(), env: coreEnv(), windowsHide: true, timeout, maxBuffer: 64 << 20 }, (err, stdout, stderr) =>
+    execFile(coreExe, args, { cwd: rootDir(), env: { ...coreEnv(), ...env }, windowsHide: true, timeout, maxBuffer: 64 << 20 }, (err, stdout, stderr) =>
       err ? reject(new Error(stderr.trim().split("\n").pop() || String(err))) : resolve({ stdout, stderr }),
     ),
   );
@@ -206,6 +206,15 @@ app.whenReady().then(() => {
   registerUpdateIpc();
   registerReadyIpc({ core, saveConfig, coreError: () => coreError, lastStatus: () => lastStatus, logDir });
   registerPrivacyIpc(runCore);
+  // The key goes by environment, never argv: other processes can read a command line.
+  ipcMain.handle("config:check-llm", async (_e, r: LlmCheckRequest): Promise<LlmCheck> => {
+    const args = ["check-llm", "--provider", String(r.provider), "--base-url", String(r.baseUrl).trim(), ...coreArgs()];
+    try {
+      return JSON.parse((await runCore(args, 40_000, { SUFLYOR_LLM_API_KEY: String(r.key).trim() || llmKey() })).stdout);
+    } catch (e) {
+      return { ok: false, error: String(e) };
+    }
+  });
   branding.registerBrandingIpc();
   ipcMain.on("logs:open", () => shell.openPath(logDir));
   const replay = (w: BrowserWindow) => {

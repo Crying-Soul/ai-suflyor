@@ -4,10 +4,10 @@ import type { HotkeyAction } from "../shared/protocol";
 import { accelerator, DEFAULT_HOTKEYS, duplicates } from "../shared/hotkeys";
 import { ICON_MAX_BYTES, NAME_MAX, nameProblem, PRESET_ICON } from "../shared/branding";
 import { CLAUDE_MODELS, defaultModels, modelChoices, PROVIDERS, provider } from "../shared/providers";
-import { $, api, askConfirm, el, guardPopups, keyLabel } from "./common";
+import { $, api, askConfirm, el, guardPopups, humanError, keyLabel } from "./common";
 import { packOps, renderModels, small, WHISPER } from "./model-row";
 
-type Kind = "hotkey" | "model" | "text" | "secret" | "textarea" | "list" | "number" | "bool" | "select" | "mic" | "source" | "models" | "pack" | "privacy" | "logs" | "theme" | "brand";
+type Kind = "hotkey" | "model" | "text" | "secret" | "textarea" | "list" | "number" | "bool" | "select" | "mic" | "source" | "models" | "pack" | "privacy" | "logs" | "theme" | "brand" | "llmcheck";
 
 interface Field {
   /** Dotted config.json key. */
@@ -62,6 +62,7 @@ const SECTIONS: Section[] = [
       { key: PROVIDER, label: "Провайдер", kind: "select", options: PROVIDERS.map((p): [string, string] => [p.id, p.label]), hint: " ", show: onlyOpenai },
       { key: "llm.apiKey", label: "Ключ API провайдера", kind: "secret", show: onlyOpenai },
       { key: "llm.baseUrl", label: "Адрес API", kind: "text", hint: "Пусто: адрес провайдера. Свой сервер, прокси или регион: адрес до /v1, без /chat/completions.", show: onlyOpenai },
+      { key: "llmCheck", label: "Проверка", kind: "llmcheck", show: onlyOpenai },
       {
         key: "userLanguage",
         label: "Ваш язык",
@@ -368,6 +369,32 @@ const privacyControl: Control = () => {
   return [el("div", { className: "privacy" }, run, out), () => undefined];
 };
 
+/** Model ids the provider listed at the last check; offered under the model fields until the provider changes. */
+let listedModels: string[] = [];
+
+/** «Проверить подключение»: the provider's model list with the values in the form, before saving. */
+const llmCheckControl: Control = () => {
+  const out = el("p", { className: "hint" });
+  const run = el("button", { type: "button", className: "btn-ghost", textContent: "Проверить подключение" });
+  run.onclick = async () => {
+    run.disabled = true;
+    out.className = "hint";
+    out.textContent = "Проверяю…";
+    const r = await api.checkLlm({ provider: input(PROVIDER)?.value ?? "", baseUrl: input("llm.baseUrl")?.value ?? "", key: input("llm.apiKey")?.value ?? "" });
+    run.disabled = false;
+    if (r.ok) {
+      listedModels = r.models ?? [];
+      out.textContent = listedModels.length ? `Работает. Моделей у провайдера: ${listedModels.length}, они в подсказках полей модели.` : "Работает.";
+      syncLlm(false);
+    } else {
+      out.className = "hint error";
+      out.textContent = humanError(r.kind);
+      out.dataset.tip = r.error ?? "";
+    }
+  };
+  return [el("div", {}, run, out), () => undefined];
+};
+
 const modelsControl: Control = (f, value) => {
   const ops = f.pack ? packOps(f.pack) : { ...WHISPER, onUse: reportUse };
   const box = el("ul", { className: "models" });
@@ -397,6 +424,7 @@ const CONTROLS: Record<Kind, Control> = {
   theme: themeControl,
   privacy: privacyControl,
   brand: (_f, _value, id) => [brandControl(id), () => undefined],
+  llmcheck: llmCheckControl,
   models: modelsControl,
   pack: modelsControl,
   text: inputControl,
@@ -663,7 +691,9 @@ function syncLlm(switched: boolean): void {
   for (const { field, row } of rows.values()) {
     if (field.show) row.hidden = !field.show.is.includes(input(field.show.key)?.value ?? "");
   }
-  const choices = modelChoices(backend, prov);
+  if (switched) listedModels = [];
+  const offered = modelChoices(backend, prov);
+  const choices = backend === "openai" ? [...offered, ...listedModels.filter((m) => !offered.includes(m))] : offered;
   const names = new Map(CLAUDE_MODELS);
   modelList.replaceChildren(...choices.map((m) => el("option", { value: m, textContent: names.get(m) ?? "" })));
   const hint = document.getElementById(`f-${PROVIDER.replace(/\./g, "-")}-hint`);

@@ -68,6 +68,7 @@ app.whenReady().then(async () => {
   }));
   ipcMain.handle("hotkeys:failed", () => ["screenshotAsk"]);
   ipcMain.handle("config:audio-apps", () => ["chrome.exe", "Teams.exe", "Zoom.exe"]);
+  ipcMain.handle("config:check-llm", () => ({ ok: false, kind: "auth", error: "HTTP 401: Incorrect API key provided" }));
   ipcMain.handle("config:save", () => ({ ok: true, path: "C:\\dev\\suflyor\\config.json" }));
   const M = (id, label, sizeMb, note, state, extra = {}) => ({ id, label, sizeMb, note, state, received: 0, total: 0, active: false, ...extra });
   ipcMain.handle("models:list", () => [
@@ -159,6 +160,9 @@ app.whenReady().then(async () => {
     await s.webContents.executeJavaScript(`document.querySelector('[data-section="${id}"]').click()`);
     await shot(s, `settings-${id}.png`);
   }
+  await s.webContents.executeJavaScript(`document.querySelector('[data-section="answers"]').click(); const b = document.querySelector('#f-llm-backend'); b.value = "openai"; b.dispatchEvent(new Event("change")); const c = [...document.querySelectorAll("fieldset:not([hidden]) button")].find((x) => x.textContent === "Проверить подключение"); c.scrollIntoView({ block: "center" }); c.click()`);
+  await new Promise((r) => setTimeout(r, 300));
+  await shot(s, "settings-llm-check.png");
   await s.webContents.executeJavaScript(`document.querySelector('[data-section="stt"]').click(); [...document.querySelectorAll('fieldset:not([hidden]) .models')].at(-1).scrollIntoView({ block: "center" })`);
   await shot(s, "settings-cuda.png");
   await s.webContents.executeJavaScript(`document.querySelector('[data-section="hotkeys"]').click(); document.querySelector('#f-hotkeys-translate').dispatchEvent(new KeyboardEvent('keydown', { code: 'KeyQ', key: 'q', ctrlKey: true, altKey: true, bubbles: true }))`);

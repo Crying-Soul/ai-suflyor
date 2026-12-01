@@ -3,7 +3,7 @@
 import type { Event } from "./generated/protocol";
 
 export type * from "./generated/protocol";
-import type { Command, Speaker } from "./generated/protocol";
+import type { Command, ErrorKind, Speaker } from "./generated/protocol";
 
 /** The context in use; `dir` null = no call open, the profile alone. */
 export type CallInfo = Omit<Extract<Event, { ev: "call" }>, "ev">;
@@ -26,6 +26,21 @@ export function applyPlan(keys: string[], coreRunning: boolean): "hotkeys" | "li
   const hotkey = (k: string) => k.startsWith("hotkeys.");
   if (keys.every(hotkey)) return "hotkeys";
   return coreRunning && keys.every((k) => hotkey(k) || appliesLive(k)) ? "live" : "restart";
+}
+
+export interface LlmCheckRequest {
+  provider: string;
+  baseUrl: string;
+  /** Empty: the saved key. */
+  key: string;
+}
+
+/** `suflyor-core check-llm`: the provider's model ids, or why it did not answer. */
+export interface LlmCheck {
+  ok: boolean;
+  models?: string[];
+  kind?: ErrorKind;
+  error?: string;
 }
 
 /** config.json as stored (`raw`) and with the core's defaults filled in (`effective`). */
@@ -334,6 +349,8 @@ export interface RendererApi {
   update: UpdateApi;
   ready: ReadyApi;
   privacyTest(): Promise<PrivacyReport>;
+  /** Asks the provider for its model list with these settings (the key: typed, else the saved one). */
+  checkLlm(req: LlmCheckRequest): Promise<LlmCheck>;
   brand: BrandApi;
   openLogs(): void;
   /** Disk path of a file dropped on the page. */

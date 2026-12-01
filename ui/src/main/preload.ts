@@ -78,6 +78,7 @@ const api: RendererApi = {
     },
   },
   privacyTest: () => ipcRenderer.invoke("privacy:test"),
+  checkLlm: (req) => ipcRenderer.invoke("config:check-llm", req),
   brand: {
     info: () => ipcRenderer.invoke("brand:info"),
     checkIcon: (path) => ipcRenderer.invoke("brand:check-icon", path),
