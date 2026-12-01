@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Publishes GitHub release v<version> (ui/package.json) from the pushed tag and uploads the
 # installer, its .blockmap and latest.yml from release/. Run from Git Bash after `npm run dist`,
-# the commits and `git.exe push origin main v<version>`. Notes: release/release-notes-<version>.md.
+# the commits and `git.exe push origin main v<version>`. Notes: changelog/<version>.md (in git).
 # Token: a fine-grained PAT (this repo, Contents: read and write) in %USERPROFILE%\.gh-token,
 # or GH_TOKEN_FILE. It never reaches argv or the log: curl reads the header from a 0600 file.
 set -euo pipefail
@@ -20,7 +20,7 @@ api=(-sS -H @"$HDR" -H "Accept: application/vnd.github+json" -H "X-GitHub-Api-Ve
 EXE="Suflyor-Setup-$V.exe"
 SHA=$(sha256sum "$REL/$EXE" | cut -d' ' -f1)
 printf '%s  %s\n' "$SHA" "$EXE" > "$REL/SHA256SUMS.txt"
-body=$(python3 -c 'import json,sys; notes=open(sys.argv[1],encoding="utf-8").read().rstrip()+"\n\n**SHA-256** `"+sys.argv[5]+"`: "+sys.argv[4]+"\n\nПроверка в PowerShell: `Get-FileHash .\\"+sys.argv[5]+"`"; print(json.dumps({"tag_name":"v"+sys.argv[2],"name":sys.argv[3],"body":notes,"draft":False,"prerelease":False}))' "$REL/release-notes-$V.md" "$V" "$TITLE" "$SHA" "$EXE")
+body=$(python3 -c 'import json,sys; notes=open(sys.argv[1],encoding="utf-8").read().rstrip()+"\n\n**SHA-256** `"+sys.argv[5]+"`: "+sys.argv[4]+"\n\nПроверка в PowerShell: `Get-FileHash .\\"+sys.argv[5]+"`"; print(json.dumps({"tag_name":"v"+sys.argv[2],"name":sys.argv[3],"body":notes,"draft":False,"prerelease":False}))' "$ROOT/changelog/$V.md" "$V" "$TITLE" "$SHA" "$EXE")
 resp=$(curl "${api[@]}" -X POST "https://api.github.com/repos/$REPO/releases" -d "$body")
 id=$(printf '%s' "$resp" | python3 -c 'import json,sys; d=json.load(sys.stdin); print(d.get("id") or ""); sys.stderr.write(d.get("message","")+"\n")')
 [ -n "$id" ] || { echo "release not created"; exit 1; }
