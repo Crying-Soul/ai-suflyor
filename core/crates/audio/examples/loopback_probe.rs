@@ -9,7 +9,7 @@ fn main() -> anyhow::Result<()> {
     let secs: f32 = a.get(2).and_then(|s| s.parse().ok()).unwrap_or(10.0);
     initialize_mta().ok()?;
     let en = DeviceEnumerator::new()?;
-    let dev = en.get_default_device(&Direction::Render)?;
+    let dev = en.get_default_device(Direction::Render)?;
     let mut client = dev.get_iaudioclient()?;
     let mix = client.get_mixformat()?;
     println!("device: {}", dev.get_friendlyname()?);
@@ -17,8 +17,8 @@ fn main() -> anyhow::Result<()> {
     let ch = mix.get_nchannels() as usize;
     let rate = mix.get_samplespersec();
     let bits = mix.get_bitspersample();
-    let fmt = WaveFormat::new(32, 32, &SampleType::Float, rate as usize, ch, None);
-    client.initialize_client(&fmt, &Direction::Capture, &StreamMode::EventsShared { autoconvert: true, buffer_duration_hns: 0 })?;
+    let fmt = WaveFormat::new(32, 32, SampleType::Float, rate as usize, ch, None);
+    client.initialize_client(&fmt, Direction::Capture, StreamMode::EventsShared { autoconvert: true, buffer_duration_hns: 0 }, None)?;
     let ev = client.set_get_eventhandle()?;
     let cap = client.get_audiocaptureclient()?;
     client.start_stream()?;

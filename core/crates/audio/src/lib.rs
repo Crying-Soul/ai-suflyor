@@ -123,9 +123,9 @@ fn capture_thread(source: Source, mut producer: rtrb::Producer<f32>, stop: &Atom
             (mix.get_samplespersec() as usize, mix.get_nchannels() as usize)
         }
     };
-    let format = WaveFormat::new(32, 32, &SampleType::Float, rate, channels, None);
+    let format = WaveFormat::new(32, 32, SampleType::Float, rate, channels, None);
     let mode = StreamMode::EventsShared { autoconvert: true, buffer_duration_hns: 0 };
-    client.initialize_client(&format, &Direction::Capture, &mode).context("initialize_client")?;
+    client.initialize_client(&format, Direction::Capture, mode, None).context("initialize_client")?;
     let event = client.set_get_eventhandle().context("event handle")?;
     let capture = client.get_audiocaptureclient().context("capture client")?;
     let mut resampler = Downsampler::new(rate)?;
@@ -340,9 +340,9 @@ fn open_client(source: &Source) -> Result<(AudioClient, String, bool)> {
     match source {
         Source::Mic { device } => {
             let dev = match device.as_deref().filter(|d| !d.is_empty()) {
-                None => enumerator.get_default_device(&Direction::Capture)?,
+                None => enumerator.get_default_device(Direction::Capture)?,
                 Some(want) => {
-                    let coll = enumerator.get_device_collection(&Direction::Capture)?;
+                    let coll = enumerator.get_device_collection(Direction::Capture)?;
                     let want_lc = want.to_lowercase();
                     let mut found = None;
                     for i in 0..coll.get_nbr_devices()? {
@@ -359,7 +359,7 @@ fn open_client(source: &Source) -> Result<(AudioClient, String, bool)> {
             Ok((dev.get_iaudioclient()?, format!("mic: {name}"), false))
         }
         Source::SystemLoopback => {
-            let dev = enumerator.get_default_device(&Direction::Render)?;
+            let dev = enumerator.get_default_device(Direction::Render)?;
             let name = dev.get_friendlyname()?;
             Ok((dev.get_iaudioclient()?, format!("system loopback: {name}"), true))
         }
@@ -401,7 +401,7 @@ fn set_pro_audio_priority() {
 pub fn list_audio_apps() -> Result<Vec<String>> {
     use sysinfo::{Pid, ProcessRefreshKind, RefreshKind, System};
     wasapi::initialize_mta().ok()?;
-    let dev = wasapi::DeviceEnumerator::new()?.get_default_device(&Direction::Render)?;
+    let dev = wasapi::DeviceEnumerator::new()?.get_default_device(Direction::Render)?;
     let sessions = dev.get_iaudiosessionmanager()?.get_audiosessionenumerator()?;
     let sys = System::new_with_specifics(RefreshKind::nothing().with_processes(ProcessRefreshKind::nothing())).context("sysinfo")?;
     let mut names: Vec<String> = (0..sessions.get_count()?)
@@ -419,7 +419,7 @@ pub fn list_audio_apps() -> Result<Vec<String>> {
 pub fn list_mics() -> Result<Vec<String>> {
     wasapi::initialize_mta().ok()?;
     let enumerator = wasapi::DeviceEnumerator::new()?;
-    let coll = enumerator.get_device_collection(&Direction::Capture)?;
+    let coll = enumerator.get_device_collection(Direction::Capture)?;
     (0..coll.get_nbr_devices()?).map(|i| Ok(coll.get_device_at_index(i)?.get_friendlyname()?)).collect()
 }
 
