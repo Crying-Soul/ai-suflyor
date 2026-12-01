@@ -87,6 +87,11 @@ fn lines(file: &Path) -> Vec<String> {
     s.lines().filter(|l| !l.trim().is_empty()).map(str::to_string).collect()
 }
 
+/// The saved transcript of a call.
+pub fn read_transcript(dir: &Path) -> Vec<FinalSegment> {
+    read_jsonl(&dir.join(TRANSCRIPT))
+}
+
 pub fn save_final(shared: &Shared, seg: &FinalSegment) {
     if let Some(dir) = shared.call.lock().unwrap().as_ref() {
         append(&dir.join(TRANSCRIPT), seg);
@@ -143,7 +148,7 @@ pub fn save_answer(shared: &Shared, mut rec: AnswerRecord) {
 }
 
 /// The saved answers of a call with their ratings applied; records without an id get their row's.
-fn read_answers(dir: &Path) -> Vec<AnswerRecord> {
+pub fn read_answers(dir: &Path) -> Vec<AnswerRecord> {
     let mut ratings: HashMap<String, Option<i8>> = HashMap::new();
     for r in read_jsonl::<Rating>(&dir.join(FEEDBACK)) {
         ratings.insert(r.id, r.value);

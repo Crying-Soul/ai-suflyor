@@ -26,6 +26,41 @@ pub struct Case {
     /// Earlier lines of the call, "Q: …" (the other side) or "A: …" (the user).
     #[serde(default)]
     pub transcript: Vec<String>,
+    /// A real call (`eval-cases`): the case gets that call's context instead of the set's.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub call: Option<PathBuf>,
+}
+
+/// Lines of the call before the question that `eval-cases` keeps.
+const CASE_LINES: usize = 20;
+
+/// A case per question whose answer the user rated bad (👎) in `dirs`: the question, the call's
+/// earlier lines and the call itself. Turns with a screenshot are left out: eval has no screen.
+pub fn rated_cases(dirs: &[PathBuf]) -> Vec<Case> {
+    let mut cases = Vec::new();
+    for dir in dirs {
+        let segs = crate::call::read_transcript(dir);
+        let mut seen = std::collections::HashSet::new();
+        for a in crate::call::read_answers(dir) {
+            if a.feedback != Some(-1) || a.shot.is_some() || !seen.insert(a.question.clone()) {
+                continue;
+            }
+            let before: Vec<String> = segs
+                .iter()
+                .filter(|s| a.q_t.is_some_and(|q| s.t_ms < q))
+                .map(|s| format!("{}: {}", if s.speaker == Speaker::Me { "A" } else { "Q" }, s.text))
+                .collect();
+            let name = dir.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+            cases.push(Case {
+                id: format!("{name}-{}", a.id),
+                kind: "real".into(),
+                question: a.question,
+                transcript: before[before.len().saturating_sub(CASE_LINES)..].to_vec(),
+                call: Some(dir.clone()),
+            });
+        }
+    }
+    cases
 }
 
 /// Fixed, model-free checks of one answer pair.
@@ -185,6 +220,25 @@ fn segments(case: &Case) -> Vec<FinalSegment> {
     segs
 }
 
+/// The prompts' contexts `call::apply` would give a live call in `call` (or the profile alone).
+struct Contexts {
+    full: String,
+    quick: String,
+    tokens: u64,
+}
+
+fn contexts(cfg: &Config, profile: &Path, call: Option<&Path>) -> Contexts {
+    let a = context::assemble(profile, call, "", &[]);
+    let place = call.map_or_else(|| profile.to_path_buf(), Path::to_path_buf);
+    let cached = brief::cached(&place, &brief::key(&a.text));
+    let full = brief::with_prepared(&a.text, cached.as_deref());
+    let quick = match &cached {
+        Some(b) if cfg.two_tier && a.tokens() >= brief::MIN_TOKENS => b.clone(),
+        _ => full.clone(),
+    };
+    Contexts { full, quick, tokens: a.tokens() }
+}
+
 async fn one_turn(cfg: &Config, tier: Tier, system: String, model: &str, text: String) -> Result<String> {
     answer::one_shot(cfg, tier, system, model, text, &mut |_| {}).await
 }
@@ -225,17 +279,9 @@ pub async fn run(cfg: &Config, dir: &Path, out: Option<PathBuf>, judge: bool, ba
         .map(serde_json::from_str)
         .collect::<std::result::Result<_, _>>()
         .context("questions.jsonl")?;
-    let call = find_call(dir);
-    let a = context::assemble(&dir.join("profile"), call.as_deref(), "", &[]);
-    // The prompts `call::apply` would give a live call over this context.
-    let place = call.clone().unwrap_or_else(|| dir.join("profile"));
-    let cached = brief::cached(&place, &brief::key(&a.text));
-    let full_ctx = brief::with_prepared(&a.text, cached.as_deref());
-    let quick_ctx = match &cached {
-        Some(b) if cfg.two_tier && a.tokens() >= brief::MIN_TOKENS => b.clone(),
-        _ => full_ctx.clone(),
-    };
-    info!("eval: {} questions, context {} tokens, brief {}", cases.len(), a.tokens(), if cached.is_some() { "yes" } else { "no" });
+    let set = contexts(cfg, &dir.join("profile"), find_call(dir).as_deref());
+    info!("eval: {} questions, context {} tokens", cases.len(), set.tokens);
+    let mut real = std::collections::HashMap::new();
     let out = out.unwrap_or_else(|| {
         let secs = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or_default();
         dir.join("runs").join(format!("{secs}.jsonl"))
@@ -246,11 +292,20 @@ pub async fn run(cfg: &Config, dir: &Path, out: Option<PathBuf>, judge: bool, ba
     let _ = std::fs::write(&out, "");
     let mut rows = Vec::new();
     for case in &cases {
+        // A real call's context: the profile of its data dir (`<data>/folders/<f>/calls/<call>`) and the call.
+        let ctx = match &case.call {
+            Some(c) => &*real.entry(c.clone()).or_insert_with(|| {
+                let profile = c.ancestors().nth(4).map_or_else(|| dir.join("profile"), |d| d.join("profile"));
+                contexts(cfg, &profile, Some(c))
+            }),
+            None => &set,
+        };
+        let (full_ctx, quick_ctx) = (&ctx.full, &ctx.quick);
         let segs = segments(case);
         let turn = llm::turn_text(&segs, &case.question, llm::Screen::None);
         let known = format!("{full_ctx}\n{turn}");
-        let quick = one_turn(cfg, Tier::Quick, llm::system_prompt(true, &quick_ctx, &cfg.user_language), &cfg.quick_model, turn.clone());
-        let full = one_turn(cfg, Tier::Full, llm::system_prompt(false, &full_ctx, &cfg.user_language), &cfg.model, turn.clone());
+        let quick = one_turn(cfg, Tier::Quick, llm::system_prompt(true, quick_ctx, &cfg.user_language), &cfg.quick_model, turn.clone());
+        let full = one_turn(cfg, Tier::Full, llm::system_prompt(false, full_ctx, &cfg.user_language), &cfg.model, turn.clone());
         let (quick, full) = tokio::join!(quick, full);
         let error = [&quick, &full].iter().find_map(|r| r.as_ref().err().map(|e| format!("{e:#}")));
         let (quick, full) = (quick.unwrap_or_default(), full.unwrap_or_default());
@@ -286,6 +341,53 @@ pub async fn run(cfg: &Config, dir: &Path, out: Option<PathBuf>, judge: bool, ba
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn rated_cases_take_disliked_questions_with_their_earlier_lines() {
+        use crate::call::AnswerRecord;
+        use protocol::Trigger;
+        let call = tempfile::tempdir().unwrap();
+        fn line(v: &impl Serialize) -> String {
+            serde_json::to_string(v).unwrap()
+                + "
+"
+        }
+        let seg = |speaker, t_ms, text: &str| FinalSegment { speaker, t_ms, end_ms: t_ms + 1, text: text.into() };
+        let transcript =
+            [seg(Speaker::Them, 1, "Здравствуйте"), seg(Speaker::Me, 2, "Добрый день"), seg(Speaker::Them, 3, "Почему Go?"), seg(Speaker::Them, 9, "Позже")];
+        std::fs::write(call.path().join("transcript.jsonl"), transcript.iter().map(line).collect::<String>()).unwrap();
+        let rec = |id: &str, tier, question: &str, shot: Option<&str>| AnswerRecord {
+            id: id.into(),
+            turn: 1,
+            tier,
+            trigger: Trigger::Auto,
+            question: question.into(),
+            q_t: Some(3),
+            model: "m".into(),
+            text: "…".into(),
+            shot: shot.map(Into::into),
+            feedback: None,
+        };
+        let answers = [
+            rec("a1", Tier::Quick, "Почему Go?", None),
+            rec("a2", Tier::Full, "Почему Go?", None),
+            rec("a3", Tier::Full, "Что на экране?", Some("s.webp")),
+            rec("a4", Tier::Full, "Хорошо?", None),
+        ];
+        std::fs::write(call.path().join("answers.jsonl"), answers.iter().map(line).collect::<String>()).unwrap();
+        let ratings = r#"{"id":"a1","value":-1}
+{"id":"a2","value":-1}
+{"id":"a3","value":-1}
+{"id":"a4","value":-1}
+{"id":"a4","value":1}
+"#;
+        std::fs::write(call.path().join("feedback.jsonl"), ratings).unwrap();
+        let cases = rated_cases(&[call.path().to_path_buf()]);
+        assert_eq!(cases.len(), 1, "one per question, no screenshot turns, the last rating wins: {cases:?}");
+        assert_eq!(cases[0].question, "Почему Go?");
+        assert_eq!(cases[0].transcript, ["Q: Здравствуйте", "A: Добрый день"]);
+        assert_eq!(cases[0].call.as_deref(), Some(call.path()));
+    }
 
     #[test]
     fn checks_measure_the_spoken_part() {
@@ -326,7 +428,11 @@ mod tests {
     #[test]
     fn case_transcript_becomes_segments() {
         let c = Case {
-            id: "a".into(), kind: "theory".into(), question: "Почему?".into(), transcript: vec!["Q: Привет.".into(), "A: Здравствуйте.".into()]
+            id: "a".into(),
+            kind: "theory".into(),
+            question: "Почему?".into(),
+            transcript: vec!["Q: Привет.".into(), "A: Здравствуйте.".into()],
+            call: None,
         };
         assert_eq!(llm::render(&segments(&c)), "Q: Привет.\nA: Здравствуйте.\nQ: Почему?");
     }

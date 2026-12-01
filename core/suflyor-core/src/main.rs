@@ -162,6 +162,10 @@ enum Cmd {
     Metrics {
         call_dirs: Vec<PathBuf>,
     },
+    /// Eval cases (jsonl on stdout) from the answers rated bad in calls; all calls, or these.
+    EvalCases {
+        call_dirs: Vec<PathBuf>,
+    },
     /// Answer quality offline (eval.rs).
     Eval {
         dir: PathBuf,
@@ -278,6 +282,12 @@ fn main() -> Result<()> {
             println!("{:<34} {:>6} {:>8} {:>8}", "metric", "n", "p50 ms", "p90 ms");
             for (name, n, p50, p90) in call::metric_report(&dirs) {
                 println!("{name:<34} {n:>6} {p50:>8.1} {p90:>8.1}");
+            }
+        }
+        Cmd::EvalCases { call_dirs } => {
+            let dirs = if call_dirs.is_empty() { call::call_dirs(&cfg()?) } else { call_dirs };
+            for case in eval::rated_cases(&dirs) {
+                println!("{}", serde_json::to_string(&case)?);
             }
         }
         Cmd::Eval { dir, out, baseline, judge } => {
