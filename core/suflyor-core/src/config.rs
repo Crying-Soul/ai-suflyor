@@ -303,11 +303,11 @@ mod tests {
         key.split('.').try_fold(v, |v, k| v.get(k)).is_some()
     }
 
-    /// Form fields the core does not read: hotkeys (main only), the theme (windows.json), and
-    /// rows that are tools, not settings (the capture check, the log folder, the app name and icon), and
-    /// the API keys (stored encrypted, passed in the environment).
+    /// Form fields the core does not read: hotkeys (main only), the theme (windows.json), rows that
+    /// are tools, not settings (the capture check, the log folder, the app name and icon, the provider
+    /// check), and the API keys (stored encrypted, passed in the environment).
     fn ui_only(key: &str) -> bool {
-        key.starts_with("hotkeys.") || ["theme", "privacy", "logs", "brand", "anthropicApiKey", "llm.apiKey"].contains(&key)
+        key.starts_with("hotkeys.") || ["theme", "privacy", "logs", "brand", "llmCheck", "anthropicApiKey", "llm.apiKey"].contains(&key)
     }
 
     /// serde fills in defaults for unknown keys without a word: a key the UI writes under another
