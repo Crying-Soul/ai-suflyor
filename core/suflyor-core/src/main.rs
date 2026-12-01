@@ -6,6 +6,7 @@ mod brief;
 mod call;
 mod config;
 mod context;
+mod docx;
 mod eval;
 mod llm;
 mod panics;
@@ -251,7 +252,7 @@ fn main() -> Result<()> {
                 println!("{h} {}", screen::affinity(h).map_or_else(|e| format!("error {e}"), |a| format!("{a:#x}")));
             }
         }
-        Cmd::Extract { pdf } => println!("{}", context::pdf_text(&pdf)?),
+        Cmd::Extract { pdf } => println!("{}", context::doc_text(&pdf)?),
         Cmd::ListAudioApps => audio::list_audio_apps()?.iter().for_each(|m| println!("{m}")),
         Cmd::ListMics => audio::list_mics()?.iter().for_each(|m| println!("{m}")),
         // The keys are `serde(skip)`: they never reach other processes' pipes and logs.

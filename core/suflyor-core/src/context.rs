@@ -86,12 +86,12 @@ impl Node {
     }
 }
 
-/// Text of a context file: md/txt as is, pdf through a cached extraction. Other types are skipped.
+/// Text of a context file: md/txt as is, pdf and docx through a cached extraction. Other types are skipped.
 fn file_text(path: &Path) -> Result<Option<String>> {
     let ext = path.extension().map(|e| e.to_string_lossy().to_lowercase()).unwrap_or_default();
     match ext.as_str() {
         "md" | "txt" => Ok(Some(std::fs::read_to_string(path)?)),
-        "pdf" => pdf_text(path).map(Some),
+        "pdf" | "docx" => doc_text(path).map(Some),
         _ => Ok(None),
     }
 }
@@ -101,6 +101,25 @@ fn file_text(path: &Path) -> Result<Option<String>> {
 pub fn pdf_cache(pdf: &Path) -> PathBuf {
     let name = pdf.file_name().unwrap_or_default().to_string_lossy();
     pdf.parent().unwrap_or(Path::new(".")).join(".text").join(format!("{name}.txt"))
+}
+
+/// Text of a PDF or DOCX (by extension), cached in `files/.text` like `pdf_text`.
+pub fn doc_text(path: &Path) -> Result<String> {
+    if !path.extension().is_some_and(|e| e.eq_ignore_ascii_case("docx")) {
+        return pdf_text(path);
+    }
+    let cache = pdf_cache(path);
+    let modified = |p: &Path| std::fs::metadata(p).and_then(|m| m.modified()).ok();
+    if let (Some(c), Some(p)) = (modified(&cache), modified(path))
+        && c >= p
+    {
+        return Ok(std::fs::read_to_string(&cache)?);
+    }
+    let bytes = std::fs::read(path).with_context(|| format!("read {}", path.display()))?;
+    let text = tidy(&crate::docx::text(&bytes).with_context(|| format!("extract text from {}", path.display()))?);
+    std::fs::create_dir_all(cache.parent().unwrap())?;
+    std::fs::write(&cache, &text)?;
+    Ok(text)
 }
 
 pub fn pdf_text(pdf: &Path) -> Result<String> {

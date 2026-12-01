@@ -18,6 +18,8 @@ stt.workspace = true
 textproc.workspace = true
 reqwest = { version = "0.13", default-features = false, features = ["rustls", "stream", "json", "http2", "system-proxy"] }
 futures-util = "0.3"
+# .docx files (docx.rs); already in the tree through pdf-extract.
+flate2 = "1"
 pdf-extract = "0.12"
 image = { version = "0.25", default-features = false, features = ["jpeg", "webp"] }
 eventsource-stream = "0.2"
