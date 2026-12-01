@@ -17,14 +17,13 @@
   --font-display: "Onest", ui-sans-serif, system-ui, sans-serif; --font-body: "Onest", ui-sans-serif, system-ui, sans-serif;
   --font-code: "JetBrains Mono", ui-monospace, "Cascadia Mono", Consolas, monospace;
   --display-weight: 600; --tracking-display: -0.015em;
-  --text-xs: 0.75rem; --text-sm: 0.875rem; --text-md: 1rem; --text-lg: 1.2rem; --text-xl: 1.44rem; --text-2xl: 1.728rem; --text-3xl: 2.074rem;
-  --text-display-s: 1.44rem; --text-display: 1.728rem; --text-section: 1.2rem; --text-title: 1rem; --text-lead: 1rem;
+  --text-xs: 0.75rem; --text-sm: 0.875rem; --text-md: 1rem; --text-lg: 1.2rem; --text-xl: 1.44rem; --text-2xl: 1.728rem;
+  --text-display: 1.728rem; --text-section: 1.2rem; --text-title: 1rem; --text-lead: 1rem;
   /* The quick answer: the largest text in the overlay. */
   --text-answer: 1.375rem;
   /* ---------- shared: space and shape ---------- */
-  --space-3xs: 2px; --space-2xs: 4px; --space-xs: 8px; --space-sm: 12px; --space-md: 16px; --space-lg: 24px; --space-xl: 40px; --space-2xl: 64px; --space-3xl: 96px; --space-4xl: 144px;
-  --container: 1440px; --gutter: 64px; --gap-columns: 32px;
-  --z-base: 1; --z-raised: 10; --z-dropdown: 100; --z-sticky: 200; --z-sticky-nav: 300; --z-modal: 400; --z-toast: 500; --z-tooltip: 600;
+  --space-3xs: 2px; --space-2xs: 4px; --space-xs: 8px; --space-sm: 12px; --space-md: 16px; --space-lg: 24px; --space-xl: 40px; --space-4xl: 144px;
+  --z-raised: 10; --z-tooltip: 600;
   /* No pills: controls 6px, windows and panes 10px. */
   --radius-card: 10px; --radius-inner: 6px; --radius-pill: 6px; --rule-hair: 1px;
   /* Width of the label column in the overlays (who, time, «вопрос»): answer text starts on one vertical. */
@@ -42,9 +41,9 @@
   --color-ink: var(--ink); --color-ink-2: var(--ink-2); --color-muted: var(--ink-3);
   --color-rule: var(--line); --color-shade: var(--shade); --color-light: var(--wash, oklch(100% 0 0));
   --color-accent: var(--them); --color-accent-2: var(--them); --color-error: var(--attn); --color-success: var(--ok);
-  --color-accent-ink: var(--bg); --color-focus: var(--ink-2);
+  --color-focus: var(--ink-2);
   /* The filled button is ink on paper in every theme: colour is kept for meaning. */
-  --color-primary: var(--ink); --color-primary-ink: var(--bg); --color-primary-hi: var(--ink);
+  --color-primary: var(--ink); --color-primary-ink: var(--bg);
   /* Flat surfaces: no blur, no glow; depth comes from hairlines. */
   --glass: var(--bg-2); --glass-hi: inset 0 0 0 1px var(--line); --shadow-card: 0 0 0 1px var(--line);
 }
