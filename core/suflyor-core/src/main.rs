@@ -297,8 +297,7 @@ fn main() -> Result<()> {
         Cmd::CheckLlm { provider, base_url } => {
             let cfg = cfg()?;
             let p = provider.unwrap_or(cfg.llm.provider.clone());
-            let s =
-                llm::openai::OpenAiSession::new(&p, &base_url.unwrap_or(cfg.llm.base_url.clone()), cfg.llm.api_key, String::new(), String::new(), 1);
+            let s = llm::openai::OpenAiSession::new(&p, &base_url.unwrap_or(cfg.llm.base_url.clone()), cfg.llm.api_key, String::new(), String::new(), 1);
             let rt = tokio::runtime::Builder::new_current_thread().enable_all().build()?;
             let out = match rt.block_on(s.models()) {
                 Ok(models) => serde_json::json!({"ok": true, "models": models}),

@@ -333,3 +333,57 @@ fn timestamp() -> String {
     let secs = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default().as_secs();
     format!("{secs}")
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn utt(start_sample: u64, forced: bool) -> Utterance {
+        Utterance { start_sample, samples: vec![0.0; 16], speech_end_sample: start_sample + 16, forced }
+    }
+
+    #[test]
+    fn vad_events_become_ui_events_and_stt_jobs() {
+        let (shared, mut rx) = Shared::for_test();
+        let queue = SttQueue::default();
+        let epoch = 1_000_000;
+        let mut events = vec![
+            VadEvent::SpeechStart { start_sample: 1600 },
+            VadEvent::Pause(utt(1600, false)),
+            VadEvent::SpeechEnd(utt(1600, true)),
+            VadEvent::Discarded { start_sample: 32_000 },
+        ];
+        emit(Speaker::Them, &shared, &queue, epoch, 48_000, &mut events);
+        assert!(events.is_empty());
+
+        let mut ui = Vec::new();
+        while let Ok(ev) = rx.try_recv() {
+            ui.push(serde_json::to_string(&ev).unwrap());
+        }
+        // Keys are epoch ms of the start: 1600 samples at 16 kHz = 100 ms.
+        assert_eq!(ui.len(), 4, "{ui:?}");
+        assert!(ui[0].contains(r#""ev":"vad""#) && ui[0].contains(r#""active":true"#) && ui[0].contains(&format!("{}", epoch + 100)));
+        assert!(ui[1].contains(r#""active":false"#), "a speech end turns the dot off");
+        assert!(
+            ui[3].contains(r#""ev":"final""#) && ui[3].contains(r#""text":"""#) && ui[3].contains(&format!("{}", epoch + 2000)),
+            "a discarded one removes its row"
+        );
+        // The forced split keeps "them" speaking until the discarded end.
+        assert!(!shared.them_speaking.load(Ordering::Relaxed));
+
+        queue.close();
+        let jobs: Vec<Job> = std::iter::from_fn(|| queue.pop()).collect();
+        // The final supersedes the speculative decode still waiting in the queue.
+        assert_eq!(jobs.iter().map(|j| (j.t_ms, j.speculative)).collect::<Vec<_>>(), [(epoch + 100, false)]);
+    }
+
+    #[test]
+    fn a_forced_split_keeps_them_speaking_and_me_never_touches_the_flag() {
+        let (shared, _rx) = Shared::for_test();
+        let queue = SttQueue::default();
+        emit(Speaker::Them, &shared, &queue, 0, 0, &mut vec![VadEvent::SpeechStart { start_sample: 0 }, VadEvent::SpeechEnd(utt(0, true))]);
+        assert!(shared.them_speaking.load(Ordering::Relaxed));
+        emit(Speaker::Me, &shared, &queue, 0, 0, &mut vec![VadEvent::Discarded { start_sample: 0 }]);
+        assert!(shared.them_speaking.load(Ordering::Relaxed));
+    }
+}

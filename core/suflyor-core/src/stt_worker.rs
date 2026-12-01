@@ -70,7 +70,7 @@ impl SttQueue {
         self.cv.notify_all();
     }
 
-    fn pop(&self) -> Option<Job> {
+    pub(crate) fn pop(&self) -> Option<Job> {
         let mut l = self.lanes.lock().unwrap();
         loop {
             // Finals and speculative decodes first ("them" before "me"), partials only when idle.
