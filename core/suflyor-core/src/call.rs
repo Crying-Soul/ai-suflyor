@@ -55,6 +55,7 @@ struct Rating {
 const TRANSCRIPT: &str = "transcript.jsonl";
 const ANSWERS: &str = "answers.jsonl";
 const FEEDBACK: &str = "feedback.jsonl";
+const METRICS: &str = "metrics.jsonl";
 const SUMMARY: &str = "summary.md";
 /// Left in a call that was open at quit: its summary is written at the next start.
 const SUMMARY_PENDING: &str = ".summary-pending";
@@ -90,6 +91,38 @@ pub fn save_final(shared: &Shared, seg: &FinalSegment) {
     if let Some(dir) = shared.call.lock().unwrap().as_ref() {
         append(&dir.join(TRANSCRIPT), seg);
     }
+}
+
+/// One latency sample of a call, as saved in `metrics.jsonl` (the `metrics` events).
+#[derive(Debug, Serialize, Deserialize)]
+pub struct Metric {
+    pub t: u64,
+    pub name: String,
+    pub ms: f64,
+}
+
+pub fn save_metric(shared: &Shared, name: &str, ms: f64) {
+    let dir = shared.call.lock().unwrap().clone();
+    if let Some(dir) = dir {
+        append(&dir.join(METRICS), &Metric { t: crate::now_ms(), name: name.into(), ms });
+    }
+}
+
+/// `(name, count, p50, p90)` of every metric saved in `dirs`, by name (nearest-rank percentiles).
+pub fn metric_report(dirs: &[PathBuf]) -> Vec<(String, usize, f64, f64)> {
+    let mut by_name: BTreeMap<String, Vec<f64>> = BTreeMap::new();
+    for m in dirs.iter().flat_map(|d| read_jsonl::<Metric>(&d.join(METRICS))) {
+        by_name.entry(m.name).or_default().push(m.ms);
+    }
+    by_name
+        .into_iter()
+        .map(|(name, mut v)| {
+            v.sort_by(f64::total_cmp);
+            let at = |p: f64| v[((p * v.len() as f64).ceil() as usize).clamp(1, v.len()) - 1];
+            let (p50, p90) = (at(0.5), at(0.9));
+            (name, v.len(), p50, p90)
+        })
+        .collect()
 }
 
 /// Saves the turn's screenshot in the open call; returns its file name.
@@ -357,14 +390,31 @@ pub fn defer_summary(shared: &Shared) {
 
 /// Calls left open at an earlier quit (`<dataDir>/folders/*/calls/*/.summary-pending`).
 pub fn pending_summaries(cfg: &Config) -> Vec<PathBuf> {
+    call_dirs(cfg).into_iter().filter(|c| c.join(SUMMARY_PENDING).exists()).collect()
+}
+
+/// Every call directory: `<dataDir>/folders/<folder>/calls/<call>`.
+pub fn call_dirs(cfg: &Config) -> Vec<PathBuf> {
     let subdirs = |d: PathBuf| std::fs::read_dir(d).into_iter().flatten().flatten().map(|e| e.path()).filter(|p| p.is_dir()).collect::<Vec<_>>();
-    subdirs(cfg.path(&cfg.data_dir).join("folders")).into_iter().flat_map(|f| subdirs(f.join("calls"))).filter(|c| c.join(SUMMARY_PENDING).exists()).collect()
+    subdirs(cfg.path(&cfg.data_dir).join("folders")).into_iter().flat_map(|f| subdirs(f.join("calls"))).collect()
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use protocol::Speaker;
+
+    #[test]
+    fn metric_report_gives_nearest_rank_percentiles_per_name() {
+        let (a, b) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+        for (i, ms) in (1..=10).map(|i| (i, i as f64 * 100.0)) {
+            let dir = if i % 2 == 0 { a.path() } else { b.path() };
+            append(&dir.join(METRICS), &Metric { t: i, name: "question_to_first_token_quick".into(), ms });
+        }
+        append(&a.path().join(METRICS), &Metric { t: 0, name: "stt_load".into(), ms: 3000.0 });
+        let r = metric_report(&[a.path().to_path_buf(), b.path().to_path_buf()]);
+        assert_eq!(r, vec![("question_to_first_token_quick".into(), 10, 500.0, 900.0), ("stt_load".into(), 1, 3000.0, 3000.0)]);
+    }
 
     #[test]
     fn jsonl_round_trip_skips_torn_line() {

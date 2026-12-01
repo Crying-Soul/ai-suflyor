@@ -158,6 +158,10 @@ enum Cmd {
     Brief {
         call_dir: PathBuf,
     },
+    /// Latency p50/p90 of every metric saved in calls (`metrics.jsonl`); all calls, or these.
+    Metrics {
+        call_dirs: Vec<PathBuf>,
+    },
     /// Answer quality offline (eval.rs).
     Eval {
         dir: PathBuf,
@@ -269,6 +273,13 @@ fn main() -> Result<()> {
             brief::store(&call_dir, &brief::key(&a.text), &b)?;
             println!("{b}");
         }
+        Cmd::Metrics { call_dirs } => {
+            let dirs = if call_dirs.is_empty() { call::call_dirs(&cfg()?) } else { call_dirs };
+            println!("{:<34} {:>6} {:>8} {:>8}", "metric", "n", "p50 ms", "p90 ms");
+            for (name, n, p50, p90) in call::metric_report(&dirs) {
+                println!("{name:<34} {n:>6} {p50:>8.1} {p90:>8.1}");
+            }
+        }
         Cmd::Eval { dir, out, baseline, judge } => {
             let cfg = cfg()?;
             tokio::runtime::Builder::new_multi_thread().enable_all().build()?.block_on(eval::run(&cfg, &dir, out, judge, baseline))?;
@@ -281,11 +292,21 @@ async fn run(mut cfg: Config, config_path: Option<PathBuf>) -> Result<()> {
     panics::exit_on_panic();
     screen::dpi_aware();
     let (tx, mut rx) = mpsc::unbounded_channel::<Event>();
+    let record_dir = cfg.debug.record_wav.then(|| {
+        let base = config_path.as_ref().and_then(|p| p.parent().map(Path::to_path_buf)).unwrap_or_default();
+        base.join(&cfg.debug.record_dir)
+    });
+    let shared = Arc::new(Shared::new(initial_status(&cfg, record_dir.as_ref().map(|d| d.display().to_string())), tx.clone()));
 
-    // stdout writer: the only place that writes to stdout.
+    // stdout writer: the only place that writes to stdout. Metrics also go into the open call.
+    // Weak: the writer must not keep `shared` (and so the channel) alive at shutdown.
+    let calls = Arc::downgrade(&shared);
     let writer = tokio::spawn(async move {
         let mut out = tokio::io::stdout();
         while let Some(ev) = rx.recv().await {
+            if let (Event::Metrics { name, ms }, Some(sh)) = (&ev, calls.upgrade()) {
+                call::save_metric(&sh, name, *ms);
+            }
             let mut line = match serde_json::to_vec(&ev) {
                 Ok(l) => l,
                 Err(e) => {
@@ -300,11 +321,6 @@ async fn run(mut cfg: Config, config_path: Option<PathBuf>) -> Result<()> {
         }
     });
 
-    let record_dir = cfg.debug.record_wav.then(|| {
-        let base = config_path.as_ref().and_then(|p| p.parent().map(Path::to_path_buf)).unwrap_or_default();
-        base.join(&cfg.debug.record_dir)
-    });
-    let shared = Arc::new(Shared::new(initial_status(&cfg, record_dir.as_ref().map(|d| d.display().to_string())), tx.clone()));
     // Until a call is opened: the profile alone.
     let profile = context::assemble(&cfg.profile_dir(), None, &cfg.user_context, &cfg.glossary);
     *shared.glossary.write().unwrap() = profile.glossary.clone();
