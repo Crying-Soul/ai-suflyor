@@ -11,15 +11,11 @@ import path from "node:path";
 import { icoProblem, icoSizes, iconKind, nameProblem, PRESET_ICON, PRESETS, type Preset, presetById, pngProblem } from "../shared/branding";
 import type { BrandInfo } from "../shared/protocol";
 import { ico } from "../shared/png";
-import type * as RE from "resedit";
+import * as ResEdit from "resedit";
 import { isPackaged } from "./config";
 import { resolveCoreExe } from "./core";
 import { BrandError, patchExe } from "./exe-patch";
 import { writeAtomic } from "./json-file";
-
-// require, not import: esbuild would bundle resedit's .mjs entry, which loads its CJS build at run time
-// through createRequire(import.meta.url), and import.meta is empty in our CJS bundle.
-const ResEdit: typeof RE = require("resedit");
 
 interface State {
   /** The custom name; null: the original name and icon. */
