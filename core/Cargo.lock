@@ -2674,6 +2674,7 @@ name = "vad"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "hound",
  "ort",
  "tracing",
 ]
