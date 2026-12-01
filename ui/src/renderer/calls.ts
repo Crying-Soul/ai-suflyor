@@ -139,6 +139,7 @@ function renderPane(n: NodeData): void {
   head.append(el("p", "kind", kind), h, el("p", "hint", KIND_NOTE[n.kind]));
 
   const actions = el("div", "pane-actions");
+  const tools = el("div", "pane-tools");
   if (n.kind === "call") {
     const isLive = live?.dir === n.dir;
     if (isLive) {
@@ -165,22 +166,22 @@ function renderPane(n: NodeData): void {
         );
       }
     }
-    actions.append(
-      button("Предпросмотр контекста", "btn-ghost", () => preview(n.dir)),
-      button("Экспорт в Markdown", "btn-ghost", async () => {
+    tools.append(
+      button("Предпросмотр контекста", "tool", () => preview(n.dir)),
+      button("Экспорт в Markdown", "tool", async () => {
         if (!(await nativeDialogOk())) return;
         api.calls.exportMd(n.dir).then((p) => p && setState("done", `Сохранено: ${p}`)).catch(fail);
       }),
+      moveControl(n, isLive),
     );
-    actions.append(moveControl(n, isLive));
   } else if (n.kind === "folder") {
     actions.append(
       button("Новый звонок", "btn", async () => select(await api.calls.createCall(n.dir, "Новый звонок")).then(loadTree)),
     );
   } else {
-    actions.append(button("Предпросмотр контекста", "btn-ghost", () => preview(null)));
+    tools.append(button("Предпросмотр контекста", "tool", () => preview(null)));
   }
-  head.append(actions);
+  head.append(...[actions, tools].filter((x) => x.childElementCount));
 
   const form = el("form", "node-form");
   form.autocomplete = "off";
@@ -256,7 +257,7 @@ function moveControl(n: NodeData, isLive: boolean): HTMLElement {
   pick.append(...others.map((f) => Object.assign(el("option", "", f.title), { value: f.dir })));
   box.append(
     pick,
-    button("Перенести", "btn-ghost", async () => {
+    button("Перенести", "btn-ghost small", async () => {
       if (dirty && !(await askConfirm("Перенести без сохранения изменений?", "Перенести", "Отмена", true))) return;
       try {
         const to = await api.calls.move(n.dir, pick.value);

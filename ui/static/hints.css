@@ -52,7 +52,7 @@ body.mini .nav, body.mini #btn-copy { display: none; }
  * the first glance from the second. */
 .turn.current { gap: var(--space-sm); margin-bottom: var(--space-sm); padding: var(--space-sm) 0 0; animation: enter var(--motion-enter) var(--ease-out); }
 .turn.current .q { grid-template-columns: var(--label-col) minmax(0, 1fr) auto auto; color: var(--color-ink-2); font-size: var(--text-sm); line-height: 1.45; }
-.turn.current .q::before { content: "вопрос"; color: var(--color-accent); font: 500 10px/1.9 var(--font-code); letter-spacing: 0.06em; text-transform: uppercase; }
+.turn.current .q::before { content: "Вопрос"; color: var(--color-accent); font: 500 var(--text-xs)/1.9 var(--font-body); }
 .turn.current > :not(.q) { margin-left: calc(var(--label-col) + var(--space-xs)); }
 .turn.current .quick { color: var(--color-ink); font: var(--display-weight) var(--text-answer)/1.27 var(--font-display); letter-spacing: -0.012em; }
 .turn.current .full { padding-top: var(--space-sm); border-top: var(--rule-hair) solid var(--color-rule); }

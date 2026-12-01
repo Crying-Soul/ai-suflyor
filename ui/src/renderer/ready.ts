@@ -156,7 +156,7 @@ function render(items: ReadyItem[]): void {
     c.li.remove();
     cards.delete(id);
   }
-  for (const item of items) {
+  for (const [i, item] of items.entries()) {
     let c = cards.get(item.id);
     if (!c) {
       c = card(item);
@@ -164,7 +164,7 @@ function render(items: ReadyItem[]): void {
     }
     list.append(c.li); // keeps the order of `items`
     c.li.className = `item ${item.ok ? "ok" : "missing"} ${item.level}`;
-    c.mark.textContent = item.ok ? "✓" : item.level === "required" ? "!" : "○";
+    c.mark.textContent = item.ok ? "✓" : String(i + 1);
     c.problem.textContent = item.ok ? "" : (item.problem ?? "");
     c.problem.hidden = item.ok || !item.problem;
     c.act.hidden = item.ok;
