@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Publishes GitHub release v<version> (ui/package.json) from the pushed tag and uploads the
-# installer, its .blockmap and latest.yml from release/. Run from WSL after `npm run dist`,
+# installer, its .blockmap and latest.yml from release/. Run from Git Bash after `npm run dist`,
 # the commits and `git.exe push origin main v<version>`. Notes: release/release-notes-<version>.md.
 # Token: a fine-grained PAT (this repo, Contents: read and write) in %USERPROFILE%\.gh-token,
 # or GH_TOKEN_FILE. It never reaches argv or the log: curl reads the header from a 0600 file.
@@ -8,7 +8,7 @@ set -euo pipefail
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
 REL=$ROOT/release
 V=$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["version"])' "$ROOT/ui/package.json")
-TOKEN_FILE=${GH_TOKEN_FILE:-$(wslpath "$(cmd.exe /c 'echo %USERPROFILE%' 2>/dev/null | tr -d '\r')")/.gh-token}
+TOKEN_FILE=${GH_TOKEN_FILE:-$HOME/.gh-token}
 TITLE=${TITLE:-$V}
 REPO=Crying-Soul/ai-suflyor
 HDR=$(mktemp); trap 'rm -f "$HDR"' EXIT; chmod 600 "$HDR"

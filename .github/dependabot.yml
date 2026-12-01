@@ -1,11 +1,21 @@
 version: 2
+# Minor and patch bumps come as one PR per ecosystem; a major bump keeps its own PR (breaking changes).
 updates:
   - package-ecosystem: cargo
     directory: /core
     schedule: { interval: weekly }
+    groups:
+      cargo-minor:
+        update-types: [minor, patch]
   - package-ecosystem: npm
     directory: /ui
     schedule: { interval: weekly }
+    groups:
+      npm-minor:
+        update-types: [minor, patch]
   - package-ecosystem: github-actions
     directory: /
     schedule: { interval: weekly }
+    groups:
+      actions:
+        update-types: [minor, patch]
