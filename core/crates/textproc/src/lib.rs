@@ -193,6 +193,12 @@ const QUESTION_STARTS: &[&str] = &[
     "опиши",
     "приведите",
     "назовите",
+    "назови",
+    "приведи",
+    "перечисли",
+    "сравни",
+    "поделитесь",
+    "поделись",
     "перечислите",
     "сравните",
     "можете",
@@ -249,11 +255,13 @@ pub fn is_question(text: &str) -> bool {
     if text.trim_end().ends_with('?') {
         return true;
     }
-    text.split(['.', '!', '?', ';'])
-        .map(normalize)
-        .filter(|s| !s.is_empty())
-        .filter(|s| !NOT_QUESTION_STARTS.iter().any(|q| s == *q || s.starts_with(&format!("{q} "))))
-        .any(|s| QUESTION_STARTS.iter().any(|q| s == *q || s.starts_with(&format!("{q} "))) || s.contains(" ли "))
+    // A "?" mid-speech counts too: they often ask, then go on explaining ("…совмещаешь, да? Ты сейчас на
+    // четвёртом курсе."). One-word ones ("Так? Хорошо.") are only fillers.
+    text.split_inclusive(['.', '!', '?', ';'])
+        .map(|raw| (raw.trim_end().ends_with('?'), normalize(raw)))
+        .filter(|(_, s)| !s.is_empty())
+        .filter(|(_, s)| !NOT_QUESTION_STARTS.iter().any(|q| s == *q || s.starts_with(&format!("{q} "))))
+        .any(|(asked, s)| (asked && s.contains(' ')) || QUESTION_STARTS.iter().any(|q| s == *q || s.starts_with(&format!("{q} "))) || s.contains(" ли "))
 }
 
 #[cfg(test)]
@@ -313,6 +321,12 @@ mod tests {
         assert!(!is_question("Хорошо, спасибо."));
         assert!(!is_question("Мы используем Kubernetes в продакшене."));
         assert!(!is_question("Somewhat interesting."));
+        // Real misses from calls: a question, then more words; a request to «ты».
+        assert!(is_question("А ты еще и с учебой совмещаешь, да? Ты сейчас учишься на четвертом курсе."));
+        assert!(is_question("Что будет с Promise? Если мы не вызываем их."));
+        assert!(is_question("Назови, пожалуйста, основные типы данных, которые помнишь."));
+        assert!(is_question("Может быть, магистратура? Поделись."));
+        assert!(!is_question("Так? Хорошо, тогда продолжим."));
         assert!(!is_question("Как я уже говорил, мы пишем на Go."));
         assert!(!is_question("Что ж, хорошо."));
         assert!(!is_question("Правда, мы не успели."));
