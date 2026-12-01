@@ -8,6 +8,7 @@ mod config;
 mod context;
 mod eval;
 mod llm;
+mod panics;
 mod screen;
 mod streams;
 mod stt_worker;
@@ -277,6 +278,7 @@ fn main() -> Result<()> {
 }
 
 async fn run(mut cfg: Config, config_path: Option<PathBuf>) -> Result<()> {
+    panics::exit_on_panic();
     screen::dpi_aware();
     let (tx, mut rx) = mpsc::unbounded_channel::<Event>();
 

@@ -113,7 +113,7 @@ pub fn pdf_text(pdf: &Path) -> Result<String> {
     }
     let bytes = std::fs::read(pdf).with_context(|| format!("read {}", pdf.display()))?;
     // pdf-extract panics on some malformed fonts; a bad file must not take the core down.
-    let text = std::panic::catch_unwind(|| pdf_extract::extract_text_from_mem(&bytes))
+    let text = crate::panics::tolerate(|| pdf_extract::extract_text_from_mem(&bytes))
         .map_err(|_| anyhow::anyhow!("PDF parser crashed on {}", pdf.display()))?
         .with_context(|| format!("extract text from {}", pdf.display()))?;
     let text = tidy(&text);
