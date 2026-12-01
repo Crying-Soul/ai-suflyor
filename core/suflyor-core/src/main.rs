@@ -166,6 +166,16 @@ enum Cmd {
     EvalCases {
         call_dirs: Vec<PathBuf>,
     },
+    /// Checks the `openai` backend's provider (its model list) and prints JSON: `{"ok":true,"models":[…]}`
+    /// or `{"ok":false,"kind":…,"error":…}`. The key comes from `SUFLYOR_LLM_API_KEY`, never argv.
+    CheckLlm {
+        /// Instead of the configured provider.
+        #[arg(long)]
+        provider: Option<String>,
+        /// Instead of the configured address; empty: the provider's own.
+        #[arg(long)]
+        base_url: Option<String>,
+    },
     /// Answer quality offline (eval.rs).
     Eval {
         dir: PathBuf,
@@ -283,6 +293,18 @@ fn main() -> Result<()> {
             for (name, n, p50, p90) in call::metric_report(&dirs) {
                 println!("{name:<34} {n:>6} {p50:>8.1} {p90:>8.1}");
             }
+        }
+        Cmd::CheckLlm { provider, base_url } => {
+            let cfg = cfg()?;
+            let p = provider.unwrap_or(cfg.llm.provider.clone());
+            let s =
+                llm::openai::OpenAiSession::new(&p, &base_url.unwrap_or(cfg.llm.base_url.clone()), cfg.llm.api_key.clone(), String::new(), String::new(), 1);
+            let rt = tokio::runtime::Builder::new_current_thread().enable_all().build()?;
+            let out = match rt.block_on(s.models()) {
+                Ok(models) => serde_json::json!({"ok": true, "models": models}),
+                Err(e) => serde_json::json!({"ok": false, "kind": llm::error_kind(&e), "error": format!("{e:#}")}),
+            };
+            println!("{out}");
         }
         Cmd::EvalCases { call_dirs } => {
             let dirs = if call_dirs.is_empty() { call::call_dirs(&cfg()?) } else { call_dirs };

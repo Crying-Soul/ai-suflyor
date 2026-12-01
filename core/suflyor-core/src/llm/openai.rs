@@ -158,6 +158,28 @@ impl OpenAiSession {
         Ok(())
     }
 
+    /// The provider's model ids (`GET {base}/models`): a free check of the address and the key.
+    pub async fn models(&self) -> Result<Vec<String>> {
+        if self.needs_key() && self.key.is_empty() {
+            return Err(super::fail(ErrorKind::Auth, "no API key for the model provider"));
+        }
+        let url = format!("{}/models", self.url.trim_end_matches("/chat/completions"));
+        let mut req = CLIENT.get(&url).timeout(Duration::from_secs(15));
+        if let Some(a) = self.authorization().await? {
+            req = req.header("authorization", a);
+        }
+        let r = req.send().await?;
+        let status = r.status().as_u16();
+        let body = r.text().await.unwrap_or_default();
+        if !(200..300).contains(&status) {
+            return Err(super::api::http_error(status, &body).into());
+        }
+        let v: Value = serde_json::from_str(&body)?;
+        let mut ids: Vec<String> = v["data"].as_array().into_iter().flatten().filter_map(|m| m["id"].as_str().map(str::to_string)).collect();
+        ids.sort();
+        Ok(ids)
+    }
+
     fn needs_key(&self) -> bool {
         self.provider.auth != Auth::None
     }
@@ -506,6 +528,21 @@ mod tests {
             }
         });
         (base, seen)
+    }
+
+    #[tokio::test]
+    async fn models_lists_ids_and_a_rejected_key_is_an_auth_error() {
+        let (base, seen) = server(vec![
+            (200, r#"{"object":"list","data":[{"id":"qwen3:4b"},{"id":"gpt-5"}]}"#.into()),
+            (401, r#"{"error":{"message":"Incorrect API key"}}"#.into()),
+        ])
+        .await;
+        let s = OpenAiSession::new("custom", &base, "k".into(), String::new(), String::new(), 1);
+        assert_eq!(s.models().await.unwrap(), ["gpt-5", "qwen3:4b"]);
+        assert!(seen.lock().unwrap()[0].starts_with("GET /v1/models "));
+        assert_eq!(super::super::error_kind(&s.models().await.unwrap_err()), ErrorKind::Auth);
+        let keyless = OpenAiSession::new("openai", &base, String::new(), String::new(), String::new(), 1);
+        assert_eq!(super::super::error_kind(&keyless.models().await.unwrap_err()), ErrorKind::Auth);
     }
 
     #[tokio::test]
