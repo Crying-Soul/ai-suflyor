@@ -2,11 +2,13 @@
 
 Suflyor listens to a call and suggests what to answer. It is built for job interviews on Windows. Speech is transcribed by whisper.cpp on your own PC. When the interviewer asks a question, the model sends a one-line thesis first and the full answer right after. Windows excludes Suflyor's windows from screen capture, so they do not show up in a screen share or a recording.
 
-The code is MIT. You pick the model: Claude, GPT, DeepSeek, GigaChat, or a local one in Ollama.
+The code is MIT. You pick the model: Claude, GPT, DeepSeek, or a local one in Ollama.
 
 <img src=".github/media/demo.gif" alt="The interviewer asks a question, the transcript fills in word by word, a short and a full answer appear on the right" width="968">
 
 [Download the installer](https://github.com/Crying-Soul/ai-suflyor/releases/latest) for Windows 10 2004+ and 11, x64. [Русский](README.md)
+
+[![CI](https://github.com/Crying-Soul/ai-suflyor/actions/workflows/ci.yml/badge.svg)](https://github.com/Crying-Soul/ai-suflyor/actions/workflows/ci.yml)
 
 The interface is in Russian for now; an English UI is planned. Interviews in English already work, see below.
 
@@ -22,7 +24,13 @@ In an English interview, the interviewer's speech is translated into Russian rig
 
 <img src=".github/media/english.gif" alt="An English question in the transcript with a translation below and a hint on the right" width="956">
 
+The «Что сказать» (what to say) and «Вопросы» (what to ask) buttons suggest how to keep the conversation going and what to ask yourself. In the «У камеры» (at the camera) mode the hint sits in a slim strip along the top edge of the screen, next to the webcam: your gaze does not drift sideways.
+
+<img src=".github/media/hints-mini.png" alt="The at-the-camera mode: the hint as a strip along the top edge of the screen">
+
 After the call, Suflyor writes a summary: topics, questions with your answers, agreements. The transcript and summary stay in the call's folder, and the next call with that company builds on them.
+
+<img src=".github/media/calls-live.png" alt="The Calls window: notes and the glossary of the current call">
 
 ## How it differs from Cluely, Final Round AI and LockedIn AI
 
@@ -42,23 +50,29 @@ The app is free. Answers are billed by the model provider, usually tens of cents
 1. Download `Suflyor-Setup-<version>.exe` from the [latest release](https://github.com/Crying-Soul/ai-suflyor/releases/latest) and run it.
 2. If Windows shows "Windows protected your PC", click More info → Run anyway. The installer is unsigned and not downloaded often yet, so SmartScreen does not know it. The SHA-256 is on the release page: check it with `Get-FileHash .\Suflyor-Setup-<version>.exe`.
 3. The readiness check («Проверка готовности») downloads the speech model and, on NVIDIA GPUs, CUDA acceleration.
-4. Connect a model: an Anthropic API key, Claude Code with a subscription, or another provider.
+4. Connect a model: an Anthropic API key, Claude Code with a subscription, or another provider (Settings → Answers → «Другой провайдер»).
 
-Suflyor checks for updates by itself.
+Suflyor checks for updates by itself. Check manually in «Справка» (Help) or in the tray menu.
 
 ### Free, no API key
 
-Install [Ollama](https://ollama.com) and run `ollama pull qwen3:14b`. The model is ~9 GB and wants a GPU with 12 GB or more; on a weaker PC use `qwen3:4b`. In the readiness check, open the third tab and click «Подключить Ollama». With a local model nothing leaves your computer.
+Install [Ollama](https://ollama.com) and run `ollama pull qwen3:14b`. The model is ~9 GB and wants a GPU with 12 GB or more; on a weaker PC use `qwen3:4b`. In the readiness check, open the «Бесплатно и другие» (free and others) tab and click «Подключить Ollama». With a local model nothing leaves your computer.
+
+Paid models (Claude, GPT-5) answer better, but a free one is enough for the first call.
 
 ## Questions
 
-**Can Zoom, Teams, Google Meet or OBS see the windows?** No. Windows itself excludes them from screen capture (Windows 10 2004 and later), so apps that capture the screen do not see them. You can check it on your PC in the privacy settings. A phone camera pointed at the screen or a capture card still sees them.
+**Can Zoom, Teams, Google Meet or OBS see the windows?** No. Windows itself excludes them from screen capture (Windows 10 2004 and later), so apps that capture the screen do not see them. Check it on your PC: Settings → Privacy → «Проверить захват». A phone camera pointed at the screen or a capture card still sees them.
+
+**Claude is unavailable in my country. What do I pick?** YandexGPT, DeepSeek, Qwen, OpenRouter, or a local model: Settings → Answers → «Подключение» → «Другой провайдер», then the provider, the key and the model.
 
 **Does it work without an NVIDIA GPU?** Yes. Recognition runs on the CPU with a model that keeps up with speech. A local language model without a GPU answers slowly, so use a cloud provider in that case.
 
 **Where does my data go?** Audio, transcripts, notes and summaries stay on your PC (`Documents\Suflyor` by default). Only the question with the call context and, on a hotkey, a window snapshot go to the model. With Ollama or LM Studio nothing leaves your computer. API keys are encrypted with Windows data protection.
 
 **Which model should I pick?** Best quality: Claude Sonnet or Opus, GPT-5. Fast hints: Claude Haiku, GPT-4.1 mini, Gemini Flash, deepseek-chat. Reasoning models (deepseek-reasoner, the o-series) answer noticeably later, which hurts in a live call.
+
+No answer found? Ask in [Discussions](https://github.com/Crying-Soul/ai-suflyor/discussions) or [report a bug](https://github.com/Crying-Soul/ai-suflyor/issues/new/choose). Attach the log: Settings → Debug → «Открыть папку логов».
 
 ## Architecture and build
 
@@ -73,7 +87,7 @@ cargo build --release --manifest-path core\Cargo.toml
 cd ui; npm install; npm start
 ```
 
-Tests: `cargo test --manifest-path core\Cargo.toml`, and in `ui/`: `npm run typecheck` and `npm test`. How to help: [CONTRIBUTING.md](CONTRIBUTING.md).
+Tests: `cargo test --manifest-path core\Cargo.toml`, and in `ui/`: `npm run typecheck` and `npm test`. CI runs the same on every push (`.github/workflows/ci.yml`). The installer is built with `npm run dist` in `ui/`. How to help: [CONTRIBUTING.md](CONTRIBUTING.md).
 
 ## License and rules
 
