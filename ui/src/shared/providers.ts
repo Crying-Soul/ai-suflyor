@@ -27,6 +27,13 @@ export const PROVIDERS: Provider[] = [
     hint: "Ключ на platform.openai.com → API keys. Подписка ChatGPT Plus сюда не подходит: API оплачивается отдельно.",
   },
   {
+    id: "anthropic",
+    label: "Anthropic (Claude)",
+    models: ["claude-sonnet-5-5", "claude-opus-5-5", "claude-haiku-5-5"],
+    keyUrl: "https://console.anthropic.com/settings/keys",
+    hint: "Ключ API Anthropic: оплата за запрос. Подписка Claude Pro/Max сюда не подходит — для неё тип «Подписка».",
+  },
+  {
     id: "openrouter",
     label: "OpenRouter (Claude, GPT, Gemini, DeepSeek… одним ключом)",
     models: ["anthropic/claude-sonnet-5.5", "openai/gpt-5", "anthropic/claude-haiku-5.5"],
@@ -123,6 +130,10 @@ export function modelChoices(backend: string, providerId: string): string[] {
   const p = provider(providerId);
   return [...new Set([...p.models, ...(p.more ?? [])].filter(Boolean))];
 }
+
+/** How a backend+provider connects: a paid key, a provider subscription (Claude Code login) or a local server. */
+export const connectionType = (backend: string, providerId: string): "key" | "subscription" | "local" =>
+  backend === "claude-code" ? "subscription" : backend === "openai" ? (provider(providerId).local ? "local" : "key") : "key";
 
 /** The [model, alt, quick] a backend starts with. */
 export function defaultModels(backend: string, providerId: string): [string, string, string] {

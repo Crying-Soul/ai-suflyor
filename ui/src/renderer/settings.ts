@@ -3,11 +3,11 @@ import { appliesLive, THEMES } from "../shared/protocol";
 import type { HotkeyAction } from "../shared/protocol";
 import { accelerator, DEFAULT_HOTKEYS, duplicates } from "../shared/hotkeys";
 import { ICON_MAX_BYTES, NAME_MAX, nameProblem, PRESET_ICON } from "../shared/branding";
-import { CLAUDE_MODELS, defaultModels, modelChoices, PROVIDERS, provider } from "../shared/providers";
+import { CLAUDE_MODELS, connectionType, defaultModels, modelChoices, PROVIDERS, provider } from "../shared/providers";
 import { $, api, askConfirm, el, guardPopups, humanError, keyLabel } from "./common";
 import { packOps, renderModels, small, WHISPER } from "./model-row";
 
-type Kind = "hotkey" | "model" | "text" | "secret" | "textarea" | "list" | "number" | "bool" | "select" | "mic" | "source" | "models" | "pack" | "privacy" | "logs" | "theme" | "brand" | "llmcheck";
+type Kind = "hotkey" | "model" | "text" | "secret" | "textarea" | "list" | "number" | "bool" | "select" | "llmtype" | "mic" | "source" | "models" | "pack" | "privacy" | "logs" | "theme" | "brand" | "llmcheck";
 
 interface Field {
   /** Dotted config.json key. */
@@ -52,14 +52,20 @@ const SECTIONS: Section[] = [
     title: "Ответы",
     fields: [
       {
+        key: "llmType",
+        label: "Тип подключения",
+        kind: "llmtype",
+        options: [["key", "Ключ API"], ["subscription", "Подписка"], ["local", "Локально"]],
+        hint: "Ключ API: оплата за запрос у провайдера. Подписка: вход Claude Code использует лимиты claude.ai — один раз выполните claude login. Локально: модель на этом компьютере, без ключа и оплаты.",
+      },
+      {
         key: "llm.backend",
         label: "Подключение",
         kind: "select",
         options: [["api", "Claude: API-ключ Anthropic"], ["claude-code", "Claude: вход Claude Code"], ["openai", "Другой провайдер: GPT, DeepSeek, Qwen, GigaChat, YandexGPT, Ollama…"]],
-        hint: "Claude Code использует подписку claude.ai и её лимиты. Один раз выполните claude login. Другие провайдеры подключаются по ключу их API или локально.",
       },
-      { key: "anthropicApiKey", label: "API-ключ Anthropic", kind: "secret", show: { key: BACKEND, is: ["api"] } },
-      { key: PROVIDER, label: "Провайдер", kind: "select", options: PROVIDERS.map((p): [string, string] => [p.id, p.label]), hint: " ", show: onlyOpenai },
+      { key: "anthropicApiKey", label: "Ключ API", kind: "secret", show: { key: BACKEND, is: ["api"] } },
+      { key: PROVIDER, label: "Провайдер", kind: "select", options: PROVIDERS.map((p): [string, string] => [p.id, p.label]), hint: " ", show: { key: BACKEND, is: ["api", "openai"] } },
       { key: "llm.apiKey", label: "Ключ API провайдера", kind: "secret", show: onlyOpenai },
       { key: "llm.baseUrl", label: "Адрес API", kind: "text", hint: "Пусто: адрес провайдера. Свой сервер, прокси или регион: адрес до /v1, без /chat/completions.", show: onlyOpenai },
       { key: "llmCheck", label: "Проверка", kind: "llmcheck", show: onlyOpenai },
@@ -417,6 +423,7 @@ const CONTROLS: Record<Kind, Control> = {
   list: textareaControl,
   model: modelControl,
   select: selectControl,
+  llmtype: selectControl,
   mic: selectControl,
   source: sourceControl,
   hotkey: hotkeyControl,
@@ -661,10 +668,13 @@ function render(mics: string[]): void {
     if (sec.note) fs.append(el("p", { className: "note", textContent: sec.note }));
     for (const f of sec.fields) {
       const id = `f-${f.key.replace(/\./g, "-")}`;
-      const value = get(snapshot.effective, f.key) ?? get(snapshot.raw, f.key);
+      // The connection type is derived from backend+provider in syncLlm, never saved itself.
+      const value = f.kind === "llmtype" ? "key" : get(snapshot.effective, f.key) ?? get(snapshot.raw, f.key);
       const [ctl, read] = control(f, value, id, mics);
-      readers.set(f.key, read);
-      initial.set(f.key, JSON.stringify(read()));
+      if (f.kind !== "llmtype") {
+        readers.set(f.key, read);
+        initial.set(f.key, JSON.stringify(read()));
+      }
       const label = el("label", { htmlFor: id, textContent: f.label });
       const body = el("div", { className: "control" }, ctl);
       if (f.hint) body.append(el("p", { className: "hint", id: `${id}-hint`, textContent: f.hint }));
@@ -676,7 +686,7 @@ function render(mics: string[]): void {
   }
   form.append(modelList);
   syncLlm(false);
-  for (const key of [BACKEND, PROVIDER]) input(key)?.addEventListener("change", () => syncLlm(true));
+  for (const key of ["llmType", BACKEND, PROVIDER]) input(key)?.addEventListener("change", () => syncLlm(true));
   const asked = location.hash.slice(1);
   showSection(asked === GUIDE || SECTIONS.some((s) => s.id === asked) ? asked : SECTIONS[0].id);
 }
@@ -686,8 +696,31 @@ const input = (key: string) => document.getElementById(`f-${key.replace(/\./g, "
 /** Fits the answer fields to the connection: which rows show, the model suggestions, the provider's note.
  * `switched`: the user just changed the connection, so models the new one does not offer get its defaults. */
 function syncLlm(switched: boolean): void {
-  const backend = input(BACKEND)?.value ?? "api";
-  const prov = input(PROVIDER)?.value ?? "openai";
+  const be = input(BACKEND);
+  const pv = input(PROVIDER);
+  const tp = input("llmType");
+  if (!be || !pv || !tp) return;
+  if (switched) {
+    if (tp.value === "subscription") be.value = "claude-code";
+    else if (tp.value === "local") {
+      be.value = "openai";
+      if (!provider(pv.value).local) pv.value = "ollama";
+    } else {
+      if (!pv.value || provider(pv.value).local) pv.value = "anthropic";
+      be.value = pv.value === "anthropic" ? "api" : "openai";
+    }
+  } else {
+    const t = connectionType(be.value, pv.value);
+    tp.value = t;
+    if (t === "key") {
+      // A hand-edited config: backend api is always Anthropic; openai never points at anthropic.
+      if (be.value === "api") pv.value = "anthropic";
+      if (be.value === "openai" && pv.value === "anthropic") be.value = "api";
+    }
+  }
+  rows.get(BACKEND)!.row.hidden = true;
+  const backend = be.value;
+  const prov = pv.value;
   for (const { field, row } of rows.values()) {
     if (field.show) row.hidden = !field.show.is.includes(input(field.show.key)?.value ?? "");
   }
