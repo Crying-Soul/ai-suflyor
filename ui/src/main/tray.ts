@@ -1,6 +1,6 @@
 // The app's only always-present handle: overlays skip the taskbar, so without this a hidden
 // overlay pair could be found only by hotkey, and there was no way to quit.
-import { Menu, Tray, nativeImage } from "electron";
+import { app, Menu, Tray, nativeImage } from "electron";
 import { rasterize } from "../shared/mark";
 import { customIcon, customName } from "./branding";
 
@@ -36,7 +36,7 @@ export function createTray(a: TrayActions): void {
   // The custom icon and name (Settings → Кастомизация) are on disk before the tray exists: no switch-over.
   tray = new Tray(customIcon() ?? markImage());
   // No call title here: hovering the tray during a full-screen share would show it.
-  tray.setToolTip(customName() ?? "Суфлёр");
+  tray.setToolTip(customName() ?? app.getName());
   tray.setContextMenu(
     Menu.buildFromTemplate([
       { label: "Показать или скрыть окна", click: a.toggleWindows },
