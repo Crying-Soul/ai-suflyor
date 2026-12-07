@@ -50,7 +50,7 @@ pub fn rated_cases(dirs: &[PathBuf]) -> Vec<Case> {
                 .filter(|s| a.q_t.is_some_and(|q| s.t_ms < q))
                 .map(|s| format!("{}: {}", if s.speaker == Speaker::Me { "A" } else { "Q" }, s.text))
                 .collect();
-            let name = dir.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+            let name = dir.file_name().map_or_else(Default::default, |n| n.to_string_lossy().into_owned());
             cases.push(Case {
                 id: format!("{name}-{}", a.id),
                 kind: "real".into(),
@@ -196,7 +196,8 @@ fn parse_judge(s: &str) -> Result<Judge> {
 /// The one call in `dir/folders/*/calls/*` (the first by name).
 fn find_call(dir: &Path) -> Option<PathBuf> {
     let sub = |d: &Path| -> Vec<PathBuf> {
-        let mut v: Vec<PathBuf> = std::fs::read_dir(d).map(|rd| rd.flatten().map(|e| e.path()).filter(|p| p.is_dir()).collect()).unwrap_or_default();
+        let mut v: Vec<PathBuf> =
+            std::fs::read_dir(d).map_or_else(|_| Default::default(), |rd| rd.flatten().map(|e| e.path()).filter(|p| p.is_dir()).collect());
         v.sort();
         v
     };
@@ -283,7 +284,7 @@ pub async fn run(cfg: &Config, dir: &Path, out: Option<PathBuf>, judge: bool, ba
     info!("eval: {} questions, context {} tokens", cases.len(), set.tokens);
     let mut real = std::collections::HashMap::new();
     let out = out.unwrap_or_else(|| {
-        let secs = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or_default();
+        let secs = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or_else(|_| Default::default(), |d| d.as_secs());
         dir.join("runs").join(format!("{secs}.jsonl"))
     });
     if let Some(p) = out.parent() {

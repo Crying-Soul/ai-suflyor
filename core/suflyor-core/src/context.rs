@@ -79,7 +79,7 @@ impl Node {
 
     fn title(&self) -> String {
         if self.meta.title.trim().is_empty() {
-            self.dir.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default()
+            self.dir.file_name().map_or_else(Default::default, |n| n.to_string_lossy().into_owned())
         } else {
             self.meta.title.trim().to_string()
         }
@@ -88,7 +88,7 @@ impl Node {
 
 /// Text of a context file: md/txt as is, pdf and docx through a cached extraction. Other types are skipped.
 fn file_text(path: &Path) -> Result<Option<String>> {
-    let ext = path.extension().map(|e| e.to_string_lossy().to_lowercase()).unwrap_or_default();
+    let ext = path.extension().map_or_else(Default::default, |e| e.to_string_lossy().to_lowercase());
     match ext.as_str() {
         "md" | "txt" => Ok(Some(std::fs::read_to_string(path)?)),
         "pdf" | "docx" => doc_text(path).map(Some),
@@ -243,8 +243,7 @@ fn previous_summaries(call: &Path) -> Vec<(String, String)> {
     let Some(calls) = call.parent() else { return Vec::new() };
     let me = call.file_name().unwrap_or_default();
     let mut dirs: Vec<PathBuf> = std::fs::read_dir(calls)
-        .map(|rd| rd.flatten().map(|e| e.path()).filter(|p| p.is_dir() && p.file_name().is_some_and(|n| n < me)).collect())
-        .unwrap_or_default();
+        .map_or_else(|_| Default::default(), |rd| rd.flatten().map(|e| e.path()).filter(|p| p.is_dir() && p.file_name().is_some_and(|n| n < me)).collect());
     dirs.sort();
     dirs.iter()
         .rev()

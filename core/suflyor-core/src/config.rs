@@ -225,7 +225,7 @@ impl Config {
             if p.exists() {
                 let raw = std::fs::read_to_string(&p).with_context(|| format!("read {}", p.display()))?;
                 let mut cfg: Config = serde_json::from_str(&raw).with_context(|| format!("parse {}", p.display()))?;
-                cfg.base_dir = std::path::absolute(&p)?.parent().map(Path::to_path_buf).unwrap_or_default();
+                cfg.base_dir = std::path::absolute(&p)?.parent().map_or_else(Default::default, Path::to_path_buf);
                 cfg.fill_data_dir();
                 cfg.fill_keys();
                 return Ok((cfg, Some(p)));
