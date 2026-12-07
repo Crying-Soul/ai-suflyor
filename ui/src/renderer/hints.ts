@@ -391,80 +391,101 @@ const replaying = replayGuard();
 /** The quick line, read out once it is complete (the cards themselves are not a live region: they stream). */
 const say = $("say");
 
+function onStatus(e: Extract<CoreEvent, { ev: "status" }>): void {
+  const model = status && status.model !== e.model;
+  status = e;
+  modelBtn.textContent = modelLabel(e);
+  modelBtn.hidden = false;
+  if (model) flash(`Модель: ${modelLabel(e)}`);
+  else if (phase === "idle") setPhase("idle");
+}
+
+function onVad(e: Extract<CoreEvent, { ev: "vad" }>): void {
+  onSpeech(e.speaker, e.active);
+  if (e.speaker !== "them") return;
+  if (e.active) setPhase("listening");
+  else if (phase === "listening") setPhase("recognizing");
+}
+
+function onFinal(e: Extract<CoreEvent, { ev: "final" }>): void {
+  if (e.speaker !== "them" || phase === "answering") return;
+  if (e.question) setPhase("caught", status?.auto ? "" : `Автоответ выключен. Спросить: ${askKey}`);
+  else if (phase === "recognizing") setPhase("idle");
+}
+
+function onAnswerStart(e: Extract<CoreEvent, { ev: "answer_start" }>): void {
+  if (document.body.classList.contains("replay")) replaying();
+  const t = turns.get(e.turn) ?? newTurn(e.turn, e.question, e.trigger);
+  const tier = e.tier === "quick" ? "quick" : "full";
+  answers.set(e.id, { turn: e.turn, tier });
+  t.text[tier] = "";
+  t.error[tier] = null;
+  schedule(t);
+  setTurnState(t, "answering");
+  setPhase("answering");
+}
+
+function onAnswerDelta(e: Extract<CoreEvent, { ev: "answer_delta" }>): void {
+  const a = answers.get(e.id);
+  const t = a && turns.get(a.turn);
+  if (!a || !t) return;
+  t.text[a.tier] += e.text;
+  schedule(t);
+}
+
+function onAnswerEnd(e: Extract<CoreEvent, { ev: "answer_end" }>): void {
+  const a = answers.get(e.id);
+  const t = a && turns.get(a.turn);
+  answers.delete(e.id);
+  if (!a || !t) return;
+  // An early answer whose question went on: the card stays, folded, with a note.
+  if (e.kind === "retracted") {
+    t.card.classList.add("retracted");
+    t.card.classList.remove("open");
+    setTurnState(t, "retracted");
+    if (a.turn === current) setPhase("listening");
+    return;
+  }
+  if (e.error && e.kind !== "cancelled") {
+    t.error[a.tier] = { kind: e.kind, raw: e.error };
+    schedule(t);
+  }
+  if (e.feedback) {
+    t.rating = e.feedback > 0 ? 1 : -1;
+    renderNav();
+  }
+  if (a.tier === "quick" && !e.error && a.turn === current && !document.body.classList.contains("replay")) say.textContent = t.text.quick;
+  // The full answer decides the chip; a cancelled one was replaced by a newer ask.
+  if (a.tier === "full" && e.kind !== "cancelled") {
+    setTurnState(t, e.error ? "error" : "done");
+    if (a.turn === current) setPhase(e.error ? "error" : "done");
+  }
+}
+
+function onMetrics(e: Extract<CoreEvent, { ev: "metrics" }>): void {
+  if (e.name.startsWith("answer_first_token_") || e.name.startsWith("question_to_first_token_")) {
+    metrics[e.name] = e.ms;
+    renderLatency();
+  }
+}
+
 api.onEvent((e: CoreEvent) => {
   switch (e.ev) {
-    case "status": {
-      const model = status && status.model !== e.model;
-      status = e;
-      modelBtn.textContent = modelLabel(e);
-      modelBtn.hidden = false;
-      if (model) flash(`Модель: ${modelLabel(e)}`);
-      else if (phase === "idle") setPhase("idle");
-      break;
-    }
+    case "status":
+      return onStatus(e);
     case "vad":
-      onSpeech(e.speaker, e.active);
-      if (e.speaker !== "them") break;
-      if (e.active) setPhase("listening");
-      else if (phase === "listening") setPhase("recognizing");
-      break;
+      return onVad(e);
     case "final":
-      if (e.speaker !== "them" || phase === "answering") break;
-      if (e.question) setPhase("caught", status?.auto ? "" : `Автоответ выключен. Спросить: ${askKey}`);
-      else if (phase === "recognizing") setPhase("idle");
-      break;
+      return onFinal(e);
     case "screenshot":
       shots.set(e.turn, { thumb: e.thumb, width: e.width, height: e.height });
       break;
-    case "answer_start": {
-      if (document.body.classList.contains("replay")) replaying();
-      const t = turns.get(e.turn) ?? newTurn(e.turn, e.question, e.trigger);
-      const tier = e.tier === "quick" ? "quick" : "full";
-      answers.set(e.id, { turn: e.turn, tier });
-      t.text[tier] = "";
-      t.error[tier] = null;
-      schedule(t);
-      setTurnState(t, "answering");
-      setPhase("answering");
-      break;
-    }
-    case "answer_delta": {
-      const a = answers.get(e.id);
-      const t = a && turns.get(a.turn);
-      if (!a || !t) break;
-      t.text[a.tier] += e.text;
-      schedule(t);
-      break;
-    }
-    case "answer_end": {
-      const a = answers.get(e.id);
-      const t = a && turns.get(a.turn);
-      answers.delete(e.id);
-      if (!a || !t) break;
-      // An early answer whose question went on: the card stays, folded, with a note.
-      if (e.kind === "retracted") {
-        t.card.classList.add("retracted");
-        t.card.classList.remove("open");
-        setTurnState(t, "retracted");
-        if (a.turn === current) setPhase("listening");
-        break;
-      }
-      if (e.error && e.kind !== "cancelled") {
-        t.error[a.tier] = { kind: e.kind, raw: e.error };
-        schedule(t);
-      }
-      if (e.feedback) {
-        t.rating = e.feedback > 0 ? 1 : -1;
-        renderNav();
-      }
-      if (a.tier === "quick" && !e.error && a.turn === current && !document.body.classList.contains("replay")) say.textContent = t.text.quick;
-      // The full answer decides the chip; a cancelled one was replaced by a newer ask.
-      if (a.tier === "full" && e.kind !== "cancelled") {
-        setTurnState(t, e.error ? "error" : "done");
-        if (a.turn === current) setPhase(e.error ? "error" : "done");
-      }
-      break;
-    }
+    case "answer_start":
+      return onAnswerStart(e);
+    case "answer_delta":
+      return onAnswerDelta(e);
+    case "answer_end":
+      return onAnswerEnd(e);
     case "answer_retry": {
       // The backend retries a failed request: the answer may still come, the chip says why it is late.
       const a = answers.get(e.id);
@@ -472,11 +493,7 @@ api.onEvent((e: CoreEvent) => {
       break;
     }
     case "metrics":
-      if (e.name.startsWith("answer_first_token_") || e.name.startsWith("question_to_first_token_")) {
-        metrics[e.name] = e.ms;
-        renderLatency();
-      }
-      break;
+      return onMetrics(e);
     case "cleared":
       replaying();
       clearTurns();

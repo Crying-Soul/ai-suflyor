@@ -16,7 +16,7 @@
   },
   "overrides": [
     {
-      "includes": ["src/renderer/calls.ts", "src/renderer/hints.ts", "src/renderer/md.ts", "src/renderer/settings.ts"],
+      "includes": ["src/renderer/calls.ts", "src/renderer/md.ts", "src/renderer/settings.ts"],
       "linter": {
         "rules": {
           "complexity": { "noExcessiveCognitiveComplexity": { "level": "error", "options": { "maxAllowedComplexity": 80 } } }
