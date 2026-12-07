@@ -70,6 +70,16 @@ app.whenReady().then(async () => {
   ipcMain.handle("config:audio-apps", () => ["chrome.exe", "Teams.exe", "Zoom.exe"]);
   ipcMain.handle("config:check-llm", () => ({ ok: false, kind: "auth", error: "HTTP 401: Incorrect API key provided" }));
   ipcMain.handle("config:save", () => ({ ok: true, path: "C:\\dev\\suflyor\\config.json" }));
+  const demoIcon = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==";
+  ipcMain.handle("brand:info", () => ({
+    name: null,
+    original: "Suflyor",
+    icon: demoIcon,
+    originalIcon: demoIcon,
+    customIcon: false,
+    error: null,
+    presets: ["Microsoft Edge", "Блокнот", "Калькулятор", "Панель управления", "Сведения о системе", "Монитор ресурсов", "Очистка диска", "Таблица символов", "Экранная клавиатура", "Диспетчер задач", "Командная строка", "Монитор производительности", "Просмотр событий", "Оптимизация дисков", "Микшер громкости", "Средство диагностики DirectX", "Параметры демонстрации", "Редактор личных символов", "Параметры быстродействия"].map((name, i) => ({ id: `p${i}`, name, icon: demoIcon })),
+  }));
   const M = (id, label, sizeMb, note, state, extra = {}) => ({ id, label, sizeMb, note, state, received: 0, total: 0, active: false, ...extra });
   ipcMain.handle("models:list", () => [
     M("large-v3-turbo", "Large v3 Turbo", 1620, "Лучшее соотношение: почти как Large v3, в разы быстрее. По умолчанию.", "installed", { active: true }),
@@ -167,6 +177,8 @@ app.whenReady().then(async () => {
   await shot(s, "settings-cuda.png");
   await s.webContents.executeJavaScript(`document.querySelector('[data-section="hotkeys"]').click(); document.querySelector('#f-hotkeys-translate').dispatchEvent(new KeyboardEvent('keydown', { code: 'KeyQ', key: 'q', ctrlKey: true, altKey: true, bubbles: true }))`);
   await shot(s, "settings-hotkeys.png");
+  await s.webContents.executeJavaScript(`document.querySelector('[data-section="brand"]').click()`);
+  await shot(s, "settings-brand.png");
   await s.webContents.executeJavaScript(`document.querySelector('#f-vad-minSilenceMs').value='450'; document.querySelector('#form').dispatchEvent(new Event('input'))`);
   await shot(s, "settings-dirty.png");
   await s.webContents.executeJavaScript(`document.querySelector('[data-section="guide"]').click()`);
