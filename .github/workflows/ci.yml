@@ -29,7 +29,7 @@ jobs:
         run: cargo deny --manifest-path core/Cargo.toml check advisories bans sources
       # Runs `cargo test` instrumented; fails if line coverage drops under the floor.
       - name: Core tests and coverage
-        run: cargo llvm-cov --manifest-path core/Cargo.toml --workspace --summary-only --fail-under-lines 60
+        run: cargo llvm-cov --manifest-path core/Cargo.toml --workspace --summary-only --fail-under-lines 65
       # `cargo test` regenerates the UI's protocol types (ts-rs); a diff means they were not committed.
       - name: Protocol types are up to date
         run: git diff --exit-code -- ui/src/shared/generated
