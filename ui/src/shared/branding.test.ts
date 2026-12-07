@@ -76,7 +76,7 @@ test("png: square, at least 32 px; sizes cut from it", () => {
 });
 
 test("presets: Edge first, unique ids, valid names, a Windows program or a full path", () => {
-  assert.equal(PRESETS[0].id, "msedge", "Edge is the primary disguise: its ~15 processes cover ours");
+  assert.equal(PRESETS[0]!.id, "msedge", "Edge is the primary disguise: its ~15 processes cover ours");
   assert.equal(new Set(PRESETS.map((p) => p.id)).size, PRESETS.length);
   assert.equal(new Set(PRESETS.map((p) => p.name)).size, PRESETS.length, "two presets must not offer the same name");
   assert.equal(presetById("msedge"), PRESETS[0]);
@@ -85,7 +85,7 @@ test("presets: Edge first, unique ids, valid names, a Windows program or a full 
     assert.equal(nameProblem(p.name), null, p.name);
     assert.match(p.exe, /^(\w+\.exe|[A-Za-z]:\\.+\.exe)$/, p.exe);
   }
-  assert.ok(PRESETS[0].exe.endsWith("msedge.exe"));
+  assert.ok(PRESETS[0]!.exe.endsWith("msedge.exe"));
   assert.ok(PRESETS.every((p) => p.exe.includes("\\") || /^\w+\.exe$/.test(p.exe)));
   assert.equal(PRESET_ICON, "preset:");
 });

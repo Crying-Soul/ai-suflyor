@@ -26,12 +26,12 @@ export function parse(md: string): Block[] {
   const blocks: Block[] = [];
   const lines = md.split(/\r?\n/);
   for (let i = 0; i < lines.length; i++) {
-    const line = lines[i];
+    const line = lines[i]!;
     const last = blocks[blocks.length - 1];
     if (line.trimStart().startsWith("```")) {
       const code: string[] = [];
       // An unclosed fence (still streaming) runs to the end.
-      while (++i < lines.length && !lines[i].trimStart().startsWith("```")) code.push(lines[i]);
+      while (++i < lines.length && !lines[i]!.trimStart().startsWith("```")) code.push(lines[i]!);
       blocks.push({ kind: "code", text: code.join("\n") });
     } else if (BULLET.test(line) || NUMBER.test(line)) {
       const kind = BULLET.test(line) ? "ul" : "ol";

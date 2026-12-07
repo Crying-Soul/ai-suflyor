@@ -60,6 +60,7 @@ function claude(item: ReadyItem): HTMLElement {
     if (e.key !== "ArrowLeft" && e.key !== "ArrowRight") return;
     const all = [...tabs.querySelectorAll<HTMLButtonElement>("button")];
     const next = all[(all.indexOf(e.target as HTMLButtonElement) + (e.key === "ArrowRight" ? 1 : all.length - 1)) % all.length];
+    if (!next) return;
     next.focus();
     next.click();
   });

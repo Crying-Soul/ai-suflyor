@@ -66,7 +66,7 @@ async function loadTree(): Promise<void> {
   tree = await api.calls.tree();
   $("data-dir").textContent = tree.dataDir;
   const items: HTMLElement[] = [el("li", "", ""), ...tree.folders.map(() => el("li", "folder"))];
-  items[0].append(treeButton(tree.profile, "Обо мне"));
+  items[0]!.append(treeButton(tree.profile, "Обо мне"));
   tree.folders.forEach((f, i) => {
     const ul = el("ul", "calls");
     ul.replaceChildren(...f.calls.map((c) => {
@@ -75,7 +75,7 @@ async function loadTree(): Promise<void> {
       return li;
     }));
     if (!f.calls.length) ul.append(el("li", "empty", "Звонков нет: «Новый звонок» в папке"));
-    items[i + 1].append(treeButton(f.dir, f.title), ul);
+    items[i + 1]!.append(treeButton(f.dir, f.title), ul);
   });
   if (!tree.folders.length) items.push(el("li", "empty", "Создайте папку компании, в ней звонок: так транскрипт и итог сохранятся"));
   treeEl.replaceChildren(...items);
@@ -265,7 +265,7 @@ function moveControl(n: NodeData, isLive: boolean): HTMLElement {
         current = null;
         await loadTree();
         await select(to);
-        setState("done", `Перенесено в «${pick.selectedOptions[0].textContent}».`);
+        setState("done", `Перенесено в «${pick.selectedOptions[0]!.textContent}».`);
       } catch (err) {
         fail(err);
       }
@@ -352,7 +352,7 @@ async function start(n: NodeData): Promise<void> {
 }
 
 /** Summary, transcript and answers of a call, read only. */
-function callRecord(n: NodeData): HTMLElement[] {
+function callRecord(n: NodeData): [HTMLElement, HTMLElement] {
   const summary = el("section", "record");
   summary.append(el("h3", "", "Итог"));
   if (n.summary?.trim()) {
@@ -459,7 +459,7 @@ function view(title: string, note: string, text: string): void {
 
 async function showFile(n: NodeData, name: string): Promise<void> {
   const text = await api.calls.fileText(n.dir, name);
-  const doc = /\.(pdf|docx)$/i.exec(name)?.[1].toUpperCase();
+  const doc = /\.(pdf|docx)$/i.exec(name)?.[1]!.toUpperCase();
   view(name, doc ? `Текст, извлечённый из ${doc}. Если он кривой, поправьте файл в files/.text.` : "", text);
 }
 
@@ -468,7 +468,7 @@ async function preview(dir: string | null): Promise<void> {
   const out = await api.calls.preview(dir);
   setState("", "");
   const [stats, ...rest] = out.split("\n\n");
-  view("Что получит Claude", stats, rest.join("\n\n"));
+  view("Что получит Claude", stats!, rest.join("\n\n"));
 }
 
 $("viewer-close").onclick = () => viewer.close();

@@ -23,7 +23,7 @@ test("an exe without resources gets the name and the icon", () => {
   const r = read(patchExe(ResEdit, bare, "Блокнот", icon(1)));
   assert.deepEqual(r.descriptions, ["Блокнот"]);
   assert.equal(r.groups.length, 1);
-  assert.equal(r.groups[0].icons.length, 2);
+  assert.equal(r.groups[0]!.icons.length, 2);
 });
 
 // A new version or a new choice rebuilds from an exe that already has both: replaced, not added.
@@ -33,13 +33,13 @@ test("a patched exe patched again: one version entry and one icon group, the new
   const r = read(patchExe(ResEdit, once, "Калькулятор", icon(2)));
   assert.deepEqual(r.descriptions, ["Калькулятор"]);
   assert.equal(r.groups.length, 1);
-  assert.equal(r.groups[0].id, read(once).groups[0].id);
-  assert.equal(r.groups[0].icons[0].at(-1), 2);
+  assert.equal(r.groups[0]!.id, read(once).groups[0]!.id);
+  assert.equal(r.groups[0]!.icons[0]!.at(-1), 2);
 });
 
 test("no icon keeps the exe's own", () => {
   const withIcon = patchExe(ResEdit, Buffer.from(ResEdit.NtExecutable.createEmpty().generate()), "A", icon(1));
   const r = read(patchExe(ResEdit, withIcon, "B", null));
   assert.deepEqual(r.descriptions, ["B"]);
-  assert.equal(r.groups[0].icons[0].at(-1), 1);
+  assert.equal(r.groups[0]!.icons[0]!.at(-1), 1);
 });

@@ -21,7 +21,7 @@ export function setDotted(raw: Record<string, unknown>, patch: Record<string, un
       if (typeof obj[part] !== "object" || obj[part] === null) obj[part] = {};
       obj = obj[part] as Record<string, unknown>;
     }
-    obj[parts[parts.length - 1]] = value;
+    obj[parts[parts.length - 1]!] = value;
   }
 }
 

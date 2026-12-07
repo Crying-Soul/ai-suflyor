@@ -235,7 +235,7 @@ function patch(target: HTMLElement, next: DocumentFragment): void {
   const fresh = [...next.childNodes];
   const old = [...target.childNodes];
   let same = 0;
-  while (same < fresh.length && same < old.length && old[same].isEqualNode(fresh[same])) same++;
+  while (same < fresh.length && same < old.length && old[same]!.isEqualNode(fresh[same]!)) same++;
   for (const n of old.slice(same)) n.remove();
   target.append(...fresh.slice(same));
 }
@@ -315,7 +315,7 @@ function nav(dir: -1 | 1): void {
   const ids = [...turns.keys()];
   const i = ids.indexOf(shown);
   if (i < 0) return;
-  show(ids[Math.min(ids.length - 1, Math.max(0, i + dir))]);
+  show(ids[Math.min(ids.length - 1, Math.max(0, i + dir))]!);
 }
 
 function copyShown(): void {

@@ -261,7 +261,7 @@ export const isTheme = (v: unknown): v is ThemeId => THEMES.includes(v as ThemeI
 /** Themes of earlier versions, kept in windows.json, and what they became. */
 const RENAMED: Record<string, ThemeId> = { prompter: "night", paper: "day", panel: "graphite", dusk: "graphite" };
 /** A stored theme id, old ones mapped to their successor; anything else falls back to the default. */
-export const toTheme = (v: unknown): ThemeId => (isTheme(v) ? v : Object.hasOwn(RENAMED, String(v)) ? RENAMED[String(v)] : DEFAULT_THEME);
+export const toTheme = (v: unknown): ThemeId => (isTheme(v) ? v : Object.hasOwn(RENAMED, String(v)) ? RENAMED[String(v)]! : DEFAULT_THEME);
 
 /** Main -> overlay messages that are not core events: window mode and hotkey actions. */
 export type UiMessage =

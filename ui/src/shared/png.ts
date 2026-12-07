@@ -8,7 +8,7 @@ const CRC = Array.from({ length: 256 }, (_, n) => {
 });
 const crc32 = (b: Buffer) => {
   let c = 0xffffffff;
-  for (const x of b) c = CRC[(c ^ x) & 0xff] ^ (c >>> 8);
+  for (const x of b) c = CRC[(c ^ x) & 0xff]! ^ (c >>> 8);
   return (c ^ 0xffffffff) >>> 0;
 };
 

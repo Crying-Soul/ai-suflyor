@@ -36,7 +36,7 @@ test("folders, calls, files, save and migration", async () => {
   assert.ok(n.started);
 
   const t = await calls.tree(data);
-  assert.equal(t.folders[0].calls[0].title, "Системный дизайн");
+  assert.equal(t.folders[0]!.calls[0]!.title, "Системный дизайн");
   assert.equal((await calls.node(data, t.profile)).glossary[0], "Kafka");
   assert.throws(() => calls.filePath(data, c, "../meta.json"));
   calls.removeFile(data, c, "cv.txt");
@@ -66,8 +66,8 @@ test("search, export and move of a call", async () => {
 
   const hit = await calls.search(data, "KAFKA consumer");
   assert.deepEqual(hit.map((h) => [h.dir, h.where, h.folder]), [[c, "транскрипт", "Яндекс"]]);
-  assert.match(hit[0].snippet, /Kafka consumer group/);
-  assert.equal((await calls.search(data, "яндекс"))[0].dir, a);
+  assert.match(hit[0]!.snippet, /Kafka consumer group/);
+  assert.equal((await calls.search(data, "яндекс"))[0]!.dir, a);
   assert.deepEqual(await calls.search(data, "к"), [], "one letter is not a search");
 
   const md = await calls.exportMarkdown(data, c);
@@ -80,7 +80,7 @@ test("search, export and move of a call", async () => {
   const moved = calls.move(data, c, b);
   assert.equal(path.dirname(path.dirname(moved)), b);
   assert.ok(!fs.existsSync(c));
-  assert.equal((await calls.tree(data)).folders.find((f) => f.dir === b)?.calls[0].title, "Тех секция");
+  assert.equal((await calls.tree(data)).folders.find((f) => f.dir === b)?.calls[0]!.title, "Тех секция");
   assert.throws(() => calls.move(data, moved, path.join(data, "profile")));
   fs.rmSync(data, { recursive: true, force: true });
 });
@@ -128,7 +128,7 @@ test("a call starts when first opened, not when created", async () => {
     calls.markStarted(call);
     const opened = JSON.parse(fs.readFileSync(meta, "utf8")).started;
     assert.notEqual(opened, "2000-01-01T00:00:00.000Z");
-    assert.equal((await calls.tree(data)).folders[0].calls[0].started, opened);
+    assert.equal((await calls.tree(data)).folders[0]!.calls[0]!.started, opened);
     // Once something is recorded, opening it again keeps the start.
     fs.writeFileSync(path.join(call, "transcript.jsonl"), '{"speaker":"them","t_ms":1,"text":"hi"}\n');
     fs.writeFileSync(meta, JSON.stringify({ ...JSON.parse(fs.readFileSync(meta, "utf8")), started: "2001-01-01T00:00:00.000Z" }));

@@ -122,7 +122,7 @@ export const CLAUDE_MODELS: [string, string][] = [
   ["claude-haiku-5-5", "Haiku 5.5"],
 ];
 
-export const provider = (id: string): Provider => PROVIDERS.find((p) => p.id === id) ?? PROVIDERS[0];
+export const provider = (id: string): Provider => PROVIDERS.find((p) => p.id === id) ?? PROVIDERS[0]!;
 
 /** Model ids to suggest for a backend and provider. */
 export function modelChoices(backend: string, providerId: string): string[] {

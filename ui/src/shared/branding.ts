@@ -15,7 +15,7 @@ export function nameProblem(name: string): string | null {
   // biome-ignore lint/suspicious/noControlCharactersInRegex: control characters are what this rejects
   if (/[<>:"/\\|?*\u0000-\u001f]/.test(n)) return 'Нельзя использовать < > : " / \\ | ? * и управляющие символы';
   if (/[. ]$/.test(n)) return "Имя не может заканчиваться точкой";
-  if (RESERVED.test(n.split(".")[0].trim())) return "Это имя зарезервировано Windows";
+  if (RESERVED.test(n.split(".")[0]!.trim())) return "Это имя зарезервировано Windows";
   return null;
 }
 

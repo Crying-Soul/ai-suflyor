@@ -47,9 +47,9 @@ export function rasterize(size: number, tile = true): Uint8Array {
         if (!k) continue;
         // "Over" in premultiplied terms, kept straight in the buffer.
         const na = k + a * (1 - k);
-        r = (c[0] * k + r * a * (1 - k)) / na;
-        g = (c[1] * k + g * a * (1 - k)) / na;
-        b = (c[2] * k + b * a * (1 - k)) / na;
+        r = (c[0]! * k + r * a * (1 - k)) / na;
+        g = (c[1]! * k + g * a * (1 - k)) / na;
+        b = (c[2]! * k + b * a * (1 - k)) / na;
         a = na;
       }
       const o = (j * size + i) * 4;

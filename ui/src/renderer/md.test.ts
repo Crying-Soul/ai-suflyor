@@ -18,8 +18,10 @@ test("answer layout: line, bullets, code", () => {
     b.map((x) => x.kind),
     ["p", "ul", "ol", "code", "p"],
   );
-  assert.equal(b[1].kind === "ul" && b[1].items.length, 2);
-  assert.equal(b[3].kind === "code" && b[3].text, "fmt.Println()");
+  const ul = b[1];
+  const code = b[3];
+  assert.ok(ul?.kind === "ul" && ul.items.length === 2);
+  assert.ok(code?.kind === "code" && code.text === "fmt.Println()");
 });
 
 test("streaming: an unclosed fence and blank lines", () => {
@@ -27,5 +29,6 @@ test("streaming: an unclosed fence and blank lines", () => {
   assert.deepEqual(b, [{ kind: "code", text: "let x" }]);
   assert.deepEqual(parse("\n\n"), []);
   const p = parse("a\nb");
-  assert.equal(p.length === 1 && p[0].kind === "p" && p[0].lines.length, 2);
+  const p0 = p[0];
+  assert.ok(p0?.kind === "p" && p0.lines.length === 2);
 });

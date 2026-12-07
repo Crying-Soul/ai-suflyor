@@ -588,7 +588,7 @@ function hotkeysChanged(): void {
     const same = dups.get(action);
     const saved = initial.get(`hotkeys.${action}`) === JSON.stringify(read());
     const text = same
-      ? `То же сочетание у «${label(same[0])}»`
+      ? `То же сочетание у «${label(same[0]!)}»`
       : failedHotkeys.includes(action) && saved
         ? "Не работает: сочетание занято другой программой"
         : "";
@@ -688,7 +688,7 @@ function render(mics: string[]): void {
   syncLlm(false);
   for (const key of ["llmType", BACKEND, PROVIDER]) input(key)?.addEventListener("change", () => syncLlm(true));
   const asked = location.hash.slice(1);
-  showSection(asked === GUIDE || SECTIONS.some((s) => s.id === asked) ? asked : SECTIONS[0].id);
+  showSection(asked === GUIDE || SECTIONS.some((s) => s.id === asked) ? asked : SECTIONS[0]!.id);
 }
 
 const input = (key: string) => document.getElementById(`f-${key.replace(/\./g, "-")}`) as HTMLInputElement | HTMLSelectElement | null;
@@ -740,7 +740,7 @@ function syncLlm(switched: boolean): void {
   const defaults = defaultModels(backend, prov);
   MODEL_KEYS.forEach((k, n) => {
     const i = input(k);
-    if (i && !choices.includes(i.value)) i.value = defaults[n];
+    if (i && !choices.includes(i.value)) i.value = defaults[n]!;
   });
   markDirty();
 }

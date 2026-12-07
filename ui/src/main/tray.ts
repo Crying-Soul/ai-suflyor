@@ -23,7 +23,10 @@ export function markImage(sizes: [size: number, scale: number][] = [[16, 1], [32
     const rgba = rasterize(size);
     // createFromBitmap takes BGRA.
     const bgra = Buffer.from(rgba);
-    for (let i = 0; i < bgra.length; i += 4) [bgra[i], bgra[i + 2]] = [rgba[i + 2], rgba[i]];
+    for (let i = 0; i < bgra.length; i += 4) {
+      bgra[i] = rgba[i + 2]!;
+      bgra[i + 2] = rgba[i]!;
+    }
     img.addRepresentation({ scaleFactor: scale, width: size, height: size, buffer: nativeImage.createFromBitmap(bgra, { width: size, height: size }).toPNG() });
   }
   return img;

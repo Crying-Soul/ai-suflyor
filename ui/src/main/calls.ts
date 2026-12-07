@@ -34,7 +34,7 @@ export function suggestions(summary: string): string[] {
   for (const l of lines.slice(at + 1)) {
     if (l.startsWith("#")) break;
     const m = /^\s*[-*]\s+(.+)$/.exec(l);
-    if (m) out.push(m[1].trim());
+    if (m) out.push(m[1]!.trim());
   }
   return out;
 }
@@ -49,7 +49,7 @@ function dropSuggestion(summary: string, fact: string): string {
   lines.splice(i, 1);
   if (!suggestions(lines.join("\n")).length) {
     let end = at + 1;
-    while (end < lines.length && !lines[end].startsWith("#")) end++;
+    while (end < lines.length && !lines[end]!.startsWith("#")) end++;
     lines.splice(at, end - at);
   }
   return lines.join("\n").trimEnd() + "\n";
@@ -61,8 +61,8 @@ export function withFact(notes: string, fact: string): string {
   const at = lines.findIndex((l) => l.trim() === FROM_CALLS);
   if (at < 0) return `${notes.trimEnd()}${notes.trim() ? "\n\n" : ""}${FROM_CALLS}\n- ${fact}\n`;
   let end = at + 1;
-  while (end < lines.length && !lines[end].startsWith("## ")) end++;
-  while (end > at + 1 && !lines[end - 1].trim()) end--;
+  while (end < lines.length && !lines[end]!.startsWith("## ")) end++;
+  while (end > at + 1 && !lines[end - 1]!.trim()) end--;
   lines.splice(end, 0, `- ${fact}`);
   return lines.join("\n") + "\n";
 }
