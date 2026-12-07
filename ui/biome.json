@@ -7,7 +7,21 @@
     "enabled": true,
     "rules": {
       "preset": "recommended",
-      "style": { "noNonNullAssertion": "off", "useTemplate": "off" }
+      "style": { "noNonNullAssertion": "off", "useTemplate": "off" },
+      "complexity": {
+        "noExcessiveCognitiveComplexity": { "level": "error", "options": { "maxAllowedComplexity": 25 } },
+        "noExcessiveLinesPerFunction": { "level": "error", "options": { "maxLines": 120 } }
+      }
     }
-  }
+  },
+  "overrides": [
+    {
+      "includes": ["src/renderer/calls.ts", "src/renderer/hints.ts", "src/renderer/md.ts", "src/renderer/settings.ts"],
+      "linter": {
+        "rules": {
+          "complexity": { "noExcessiveCognitiveComplexity": { "level": "error", "options": { "maxAllowedComplexity": 80 } } }
+        }
+      }
+    }
+  ]
 }

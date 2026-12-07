@@ -80,7 +80,7 @@ test("search, export and move of a call", async () => {
   const moved = calls.move(data, c, b);
   assert.equal(path.dirname(path.dirname(moved)), b);
   assert.ok(!fs.existsSync(c));
-  assert.equal((await calls.tree(data)).folders.find((f) => f.dir === b)?.calls[0]!.title, "Тех секция");
+  assert.equal((await calls.tree(data)).folders.find((f) => f.dir === b)?.calls[0]?.title, "Тех секция");
   assert.throws(() => calls.move(data, moved, path.join(data, "profile")));
   fs.rmSync(data, { recursive: true, force: true });
 });

@@ -459,7 +459,7 @@ function view(title: string, note: string, text: string): void {
 
 async function showFile(n: NodeData, name: string): Promise<void> {
   const text = await api.calls.fileText(n.dir, name);
-  const doc = /\.(pdf|docx)$/i.exec(name)?.[1]!.toUpperCase();
+  const doc = /\.(pdf|docx)$/i.exec(name)?.[1]?.toUpperCase();
   view(name, doc ? `Текст, извлечённый из ${doc}. Если он кривой, поправьте файл в files/.text.` : "", text);
 }
 
