@@ -169,6 +169,14 @@ function registerUpdateIpc(): void {
 const logDir = path.join(app.getPath("userData"), "logs");
 startLogs(logDir);
 
+// A crash must not pop Electron's dialog with the app's name and stack paths onto a shared screen: log and die quietly.
+const fatal = (kind: string) => (e: unknown) => {
+  console.error(`[${kind}]`, e);
+  app.exit(1);
+};
+process.on("uncaughtException", fatal("crash"));
+process.on("unhandledRejection", fatal("rejection"));
+
 // With a custom name (Settings → Кастомизация) the original exe only starts the renamed copy,
 // and must not take the lock the copy is about to ask for.
 if (branding.handOver()) app.exit(0);
