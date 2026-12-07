@@ -297,8 +297,9 @@ fn main() -> Result<()> {
         }
         Cmd::CheckLlm { provider, base_url } => {
             let cfg = cfg()?;
-            let p = provider.unwrap_or(cfg.llm.provider.clone());
-            let s = llm::openai::OpenAiSession::new(&p, &base_url.unwrap_or(cfg.llm.base_url.clone()), cfg.llm.api_key, String::new(), String::new(), 1);
+            let p = provider.unwrap_or_else(|| cfg.llm.provider.clone());
+            let s =
+                llm::openai::OpenAiSession::new(&p, &base_url.unwrap_or_else(|| cfg.llm.base_url.clone()), cfg.llm.api_key, String::new(), String::new(), 1);
             let rt = tokio::runtime::Builder::new_current_thread().enable_all().build()?;
             let out = match rt.block_on(s.models()) {
                 Ok(models) => serde_json::json!({"ok": true, "models": models}),
@@ -355,7 +356,7 @@ async fn run(mut cfg: Config, config_path: Option<PathBuf>) -> Result<()> {
 
     // Until a call is opened: the profile alone.
     let profile = context::assemble(&cfg.profile_dir(), None, &cfg.user_context, &cfg.glossary);
-    *shared.glossary.write().unwrap() = profile.glossary.clone();
+    shared.glossary.write().unwrap().clone_from(&profile.glossary);
 
     let _ = tx.send(Event::Ready { version: env!("CARGO_PKG_VERSION").into() });
     shared.update_status(|_| {});
@@ -363,7 +364,7 @@ async fn run(mut cfg: Config, config_path: Option<PathBuf>) -> Result<()> {
     start_llm(&cfg, &shared, &profile.text);
     let queue = Arc::new(SttQueue::default());
     let stt = stt_worker::spawn(&cfg, shared.clone(), queue.clone())?;
-    let streams = StreamSet::start(&cfg, shared.clone(), queue.clone(), record_dir)?;
+    let streams = StreamSet::start(&cfg, &shared, &queue, record_dir.as_deref())?;
     // Calls left open at the last quit get their summary now.
     for dir in call::pending_summaries(&cfg) {
         call::summarize(&cfg, &shared, dir);
@@ -431,7 +432,7 @@ fn reload_llm(cfg: &mut Config, path: Option<&std::path::Path>, (key, llm_key): 
             s.auto = new.auto_detect;
         }
         if new.model != cfg.model || new.alt_model != cfg.alt_model {
-            s.model = new.model.clone();
+            s.model.clone_from(&new.model);
         }
         if new.answer_mode != cfg.answer_mode {
             s.answer_mode = new.answer_mode;
@@ -522,7 +523,7 @@ fn handle(cmd: Command, cfg: &Config, shared: &Arc<Shared>) {
         }
         // shortcut: assembly runs on the command loop; a large uncached PDF stalls commands for a second or two.
         Command::OpenCall { dir } => {
-            if let Err(e) = call::open(cfg, shared, PathBuf::from(dir)) {
+            if let Err(e) = call::open(cfg, shared, Path::new(&dir)) {
                 let _ = shared.events.send(Event::Error { message: format!("{e:#}"), kind: None });
             }
         }

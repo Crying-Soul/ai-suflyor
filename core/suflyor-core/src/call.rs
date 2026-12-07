@@ -199,7 +199,7 @@ pub fn apply(cfg: &Config, shared: &Arc<Shared>, dir: Option<&Path>) {
         warn!("context: {w}");
     }
     info!("context: {} tokens, glossary: {}", a.tokens(), a.glossary.join(", "));
-    *shared.glossary.write().unwrap() = a.glossary.clone();
+    shared.glossary.write().unwrap().clone_from(&a.glossary);
     let mut ev = Event::Call {
         dir: dir.map(|d| d.display().to_string()),
         title: a.title.clone(),
@@ -208,7 +208,7 @@ pub fn apply(cfg: &Config, shared: &Arc<Shared>, dir: Option<&Path>) {
         parts: a.parts.clone(),
         warnings: a.warnings.clone(),
     };
-    let place = dir.map(Path::to_path_buf).unwrap_or_else(|| cfg.profile_dir());
+    let place = dir.map_or_else(|| cfg.profile_dir(), Path::to_path_buf);
     let key = brief::key(&a.text);
     let cached = brief::cached(&place, &key);
     // A current brief (made here or by «Подготовить») lends its prepared answers to the full tier.
@@ -280,7 +280,7 @@ const BRIEF_PART: &str = "Досье для быстрой подсказки (b
 const PREPARED_PART: &str = "Заготовки ответов из досье (полная подсказка)";
 const BRIEF_BUILDING: &str = "Досье собирается, пока быстрая подсказка читает весь контекст";
 
-pub fn open(cfg: &Config, shared: &Arc<Shared>, dir: PathBuf) -> Result<()> {
+pub fn open(cfg: &Config, shared: &Arc<Shared>, dir: &Path) -> Result<()> {
     if !dir.is_dir() {
         bail!("no call directory {}", dir.display());
     }
@@ -292,15 +292,15 @@ pub fn open(cfg: &Config, shared: &Arc<Shared>, dir: PathBuf) -> Result<()> {
     }
     let was_open = shared.call.lock().unwrap().is_some();
     let unsaved = if was_open { Vec::new() } else { shared.transcript.lock().unwrap().clone() };
-    let segs = adopt(&dir, unsaved);
-    let answers = read_answers(&dir);
+    let segs = adopt(dir, unsaved);
+    let answers = read_answers(dir);
     let _ = std::fs::remove_file(dir.join(SUMMARY_PENDING)); // it is open again: it ends the normal way
-    *shared.call.lock().unwrap() = Some(dir.clone());
+    *shared.call.lock().unwrap() = Some(dir.to_path_buf());
     shared.answer_ids.lock().unwrap().clear();
-    *shared.transcript.lock().unwrap() = segs.clone();
+    shared.transcript.lock().unwrap().clone_from(&segs);
     Answerer::forget_notes(shared);
     // The `call` event goes first: the UI clears its windows when the call changes.
-    apply(cfg, shared, Some(&dir));
+    apply(cfg, shared, Some(dir));
     info!("call opened: {} ({} segments, {} answers)", dir.display(), segs.len(), answers.len());
     for s in segs {
         let _ = shared.events.send(Event::Final { speaker: s.speaker, t: s.t_ms, text: s.text, question: false });
@@ -566,7 +566,7 @@ mod tests {
         shared.transcript.lock().unwrap().push(seg(0, "сказано до звонка"));
         *shared.answerer.write().unwrap() = Some(Answerer::start(&cfg, shared.clone(), ""));
 
-        open(&cfg, &shared, c1.clone()).unwrap();
+        open(&cfg, &shared, &c1).unwrap();
         assert!(!c1.join(SUMMARY_PENDING).exists(), "open again: it ends the normal way");
         assert_eq!(shared.transcript.lock().unwrap().iter().map(|s| s.t_ms).collect::<Vec<_>>(), vec![1, 5], "the call's own transcript");
         let mut evs = vec![];
@@ -580,7 +580,7 @@ mod tests {
         assert!(turns[0] == turns[1] && turns[1] != turns[2], "quick and full share a turn, a repeated tier starts one: {turns:?}");
 
         // Another call replaces this one: its summary is written, the new one starts empty.
-        open(&cfg, &shared, c2.clone()).unwrap();
+        open(&cfg, &shared, &c2).unwrap();
         let (_, ok, error) = until_summary(&mut rx, &c1).await;
         assert!(!ok && error.contains("suflyor-test-no-such-claude"), "{error}");
         assert!(shared.transcript.lock().unwrap().is_empty(), "the old call's transcript does not carry over");

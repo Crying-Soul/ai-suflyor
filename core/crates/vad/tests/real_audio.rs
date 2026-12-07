@@ -53,7 +53,7 @@ fn recorded_questions_are_found() {
 
 #[test]
 fn silence_and_faint_noise_are_not_speech() {
-    assert!(utterances(&vec![0.0; 48_000]).0.is_empty());
+    assert_eq!(utterances(&vec![0.0; 48_000]).0, [] as [(f32, f32); 0]);
     let mut x = 1u32;
     let noise: Vec<f32> = (0..48_000)
         .map(|_| {
@@ -63,5 +63,5 @@ fn silence_and_faint_noise_are_not_speech() {
             (x as f32 / u32::MAX as f32 - 0.5) * 0.002
         })
         .collect();
-    assert!(utterances(&noise).0.is_empty());
+    assert_eq!(utterances(&noise).0, [] as [(f32, f32); 0]);
 }

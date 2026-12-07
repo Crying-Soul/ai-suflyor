@@ -91,7 +91,7 @@ pub fn start(source: Source, name: &str) -> Result<Capture> {
         let error = error.clone();
         let name = name.to_string();
         std::thread::Builder::new().name(format!("capture-{name}")).spawn(move || {
-            if let Err(e) = capture_thread(source, producer, &stop, &ready_tx) {
+            if let Err(e) = capture_thread(&source, producer, &stop, &ready_tx) {
                 error!("capture {name} stopped: {e:#}");
                 *error.lock().unwrap() = Some(format!("{e:#}"));
                 failed.store(true, Ordering::Relaxed);
@@ -106,12 +106,12 @@ pub fn start(source: Source, name: &str) -> Result<Capture> {
     Ok(Capture { consumer, description, stop, failed, error, thread: Some(thread) })
 }
 
-fn capture_thread(source: Source, mut producer: rtrb::Producer<f32>, stop: &AtomicBool, ready: &std::sync::mpsc::SyncSender<Result<String>>) -> Result<()> {
+fn capture_thread(source: &Source, mut producer: rtrb::Producer<f32>, stop: &AtomicBool, ready: &std::sync::mpsc::SyncSender<Result<String>>) -> Result<()> {
     wasapi::initialize_mta().ok().context("CoInitializeEx")?;
     set_pro_audio_priority();
 
-    let (mut client, description, fill_gaps) = open_client(&source)?;
-    let watch = Watch::start(&source)?;
+    let (mut client, description, fill_gaps) = open_client(source)?;
+    let watch = Watch::start(source)?;
     // Capture at the engine's native rate/channel count. WASAPI autoconvert is only
     // used for the sample type: its resampler produces garbage for large ratios
     // (e.g. a 192 kHz Focusrite loopback down to 16 kHz). Downmix + resample here.
@@ -381,7 +381,7 @@ fn find_root_process(name: &str) -> Result<u32> {
     if procs.is_empty() {
         bail!("process {name} is not running");
     }
-    let root = procs.iter().find(|p| p.parent().and_then(|pp| sys.process(pp)).map(|pp| pp.name() != target).unwrap_or(true)).unwrap_or(&procs[0]);
+    let root = procs.iter().find(|p| p.parent().and_then(|pp| sys.process(pp)).is_none_or(|pp| pp.name() != target)).unwrap_or(&procs[0]);
     Ok(root.pid().as_u32())
 }
 

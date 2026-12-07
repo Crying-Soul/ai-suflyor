@@ -100,7 +100,7 @@ fn file_text(path: &Path) -> Result<Option<String>> {
 /// so a hand-corrected extraction survives.
 pub fn pdf_cache(pdf: &Path) -> PathBuf {
     let name = pdf.file_name().unwrap_or_default().to_string_lossy();
-    pdf.parent().unwrap_or(Path::new(".")).join(".text").join(format!("{name}.txt"))
+    pdf.parent().unwrap_or_else(|| Path::new(".")).join(".text").join(format!("{name}.txt"))
 }
 
 /// Text of a PDF or DOCX (by extension), cached in `files/.text` like `pdf_text`.

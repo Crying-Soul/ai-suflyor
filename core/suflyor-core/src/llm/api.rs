@@ -237,7 +237,7 @@ fn fallback_supported(model: &str) -> bool {
 pub(super) fn http_error(status: u16, body: &str) -> HttpError {
     let v: Value = serde_json::from_str(body).unwrap_or_default();
     let err = if v["error"].is_object() { &v["error"] } else { &v };
-    let message = err["message"].as_str().map(str::to_string).unwrap_or_else(|| body.chars().take(300).collect());
+    let message = err["message"].as_str().map_or_else(|| body.chars().take(300).collect(), str::to_string);
     let quota = status == 402 || [&err["code"], &err["type"]].iter().any(|c| c.as_str() == Some("insufficient_quota"));
     HttpError { status, message, quota }
 }

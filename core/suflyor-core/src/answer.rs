@@ -170,7 +170,7 @@ impl Answerer {
     /// Starts both tiers. `question`: (text, start of its transcript run); None = the latest "them" run.
     pub fn ask(&self, shared: &Arc<Shared>, trigger: Trigger, question: Option<(String, Option<u64>)>, shot: Option<Shot>) {
         let segs = Arc::new(shared.transcript.lock().unwrap().clone());
-        self.ask_on(shared, trigger, question, shot, segs);
+        self.ask_on(shared, trigger, question, shot, &segs);
     }
 
     /// Starts a summary of the older transcript once the verbatim part is too long.
@@ -213,9 +213,16 @@ impl Answerer {
     }
 
     /// `ask` on the given transcript; returns the turn id.
-    fn ask_on(&self, shared: &Arc<Shared>, trigger: Trigger, question: Option<(String, Option<u64>)>, shot: Option<Shot>, segs: Arc<Vec<FinalSegment>>) -> u64 {
-        self.maybe_compact(shared, &segs);
-        let (question, q_t) = question.unwrap_or_else(|| llm::question(&segs));
+    fn ask_on(
+        &self,
+        shared: &Arc<Shared>,
+        trigger: Trigger,
+        question: Option<(String, Option<u64>)>,
+        shot: Option<Shot>,
+        segs: &Arc<Vec<FinalSegment>>,
+    ) -> u64 {
+        self.maybe_compact(shared, segs);
+        let (question, q_t) = question.unwrap_or_else(|| llm::question(segs));
         let model = shared.status.lock().unwrap().model.clone();
         let turn = self.next_id();
         let shot = shot.map(Arc::new);
@@ -424,8 +431,8 @@ impl AutoState {
         }
         self.retract_early(a, "a newer early question");
         info!("auto: early question: {question}");
-        self.last_asked = question.clone();
-        let turn = a.ask_on(shared, Trigger::Early, Some((question.clone(), q_t)), None, Arc::new(segs));
+        self.last_asked.clone_from(&question);
+        let turn = a.ask_on(shared, Trigger::Early, Some((question.clone(), q_t)), None, &Arc::new(segs));
         self.early = Some((turn, question));
     }
 
@@ -444,7 +451,7 @@ impl AutoState {
             return;
         }
         info!("auto: question detected: {question}");
-        self.last_asked = question.clone();
+        self.last_asked.clone_from(&question);
         a.ask(shared, Trigger::Auto, Some((question, q_t)), None);
     }
 }

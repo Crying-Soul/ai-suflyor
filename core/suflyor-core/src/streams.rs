@@ -1,7 +1,7 @@
 //! Per-speaker supervisor threads: keep a capture running (retrying on failure),
 //! drain its ring buffer, publish signal levels, and optionally record WAV.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::thread::JoinHandle;
@@ -36,7 +36,7 @@ pub struct StreamSet {
 }
 
 impl StreamSet {
-    pub fn start(cfg: &Config, shared: Arc<Shared>, queue: Arc<SttQueue>, record_dir: Option<PathBuf>) -> Result<StreamSet> {
+    pub fn start(cfg: &Config, shared: &Arc<Shared>, queue: &Arc<SttQueue>, record_dir: Option<&Path>) -> Result<StreamSet> {
         let vad = VadSetup {
             model: cfg.path(&cfg.vad.model),
             seg: SegmenterConfig {
@@ -52,7 +52,7 @@ impl StreamSet {
             partial_ms: cfg.stt.partial_ms as usize,
         };
         let stop = Arc::new(AtomicBool::new(false));
-        if let Some(d) = &record_dir {
+        if let Some(d) = record_dir {
             std::fs::create_dir_all(d)?;
         }
         let stamp = timestamp();
@@ -60,7 +60,7 @@ impl StreamSet {
         let sources = [(Speaker::Me, Source::Mic { device: mic_device }), (Speaker::Them, Source::parse_them(&cfg.audio.them_source))];
         let mut threads = Vec::new();
         for (speaker, source) in sources {
-            let wav = record_dir.as_ref().map(|d| d.join(format!("{stamp}-{}.wav", speaker.as_str())));
+            let wav = record_dir.map(|d| d.join(format!("{stamp}-{}.wav", speaker.as_str())));
             let (stop, shared, queue, mut vad) = (stop.clone(), shared.clone(), queue.clone(), vad.clone());
             if speaker == Speaker::Me {
                 // Only the question is latency-critical; "me" speculation would compete for the GPU.
@@ -69,7 +69,7 @@ impl StreamSet {
             threads.push(
                 std::thread::Builder::new()
                     .name(format!("stream-{}", speaker.as_str()))
-                    .spawn(move || supervise(speaker, source, shared, queue, vad, wav, &stop))?,
+                    .spawn(move || supervise(&speaker, &source, &shared, &queue, &vad, wav.as_deref(), &stop))?,
             );
         }
         Ok(StreamSet { stop, threads })
@@ -90,10 +90,10 @@ fn set_capture_status(shared: &Shared, speaker: Speaker, st: CaptureStatus) {
     });
 }
 
-fn supervise(speaker: Speaker, source: Source, shared: Arc<Shared>, queue: Arc<SttQueue>, vad: VadSetup, wav: Option<PathBuf>, stop: &AtomicBool) {
+fn supervise(speaker: &Speaker, source: &Source, shared: &Arc<Shared>, queue: &Arc<SttQueue>, vad: &VadSetup, wav: Option<&Path>, stop: &AtomicBool) {
     let mut writer = wav.and_then(|p| {
         let spec = hound::WavSpec { channels: 1, sample_rate: SAMPLE_RATE, bits_per_sample: 16, sample_format: hound::SampleFormat::Int };
-        match hound::WavWriter::create(&p, spec) {
+        match hound::WavWriter::create(p, spec) {
             Ok(w) => {
                 info!("recording {} to {}", speaker.as_str(), p.display());
                 Some(w)
@@ -110,15 +110,15 @@ fn supervise(speaker: Speaker, source: Source, shared: Arc<Shared>, queue: Arc<S
             Ok(c) => c,
             Err(e) => {
                 set_capture_status(
-                    &shared,
-                    speaker,
+                    shared,
+                    *speaker,
                     CaptureStatus { state: CaptureState::Error, source: format!("{source:?}"), error: Some(format!("{e:#}")) },
                 );
                 sleep_unless_stopped(RETRY_DELAY, stop);
                 continue;
             }
         };
-        set_capture_status(&shared, speaker, CaptureStatus { state: CaptureState::Running, source: capture.description.clone(), error: None });
+        set_capture_status(shared, *speaker, CaptureStatus { state: CaptureState::Running, source: capture.description.clone(), error: None });
         let silero = match Silero::new(&vad.model) {
             Ok(s) => Some(s),
             Err(e) => {
@@ -126,18 +126,18 @@ fn supervise(speaker: Speaker, source: Source, shared: Arc<Shared>, queue: Arc<S
                 error!("VAD disabled for {}: {e:#}", speaker.as_str());
                 let message = format!("VAD не загрузился, распознавание выключено: {e:#}");
                 let _ = shared.events.send(Event::Error { message: message.clone(), kind: None });
-                set_capture_status(&shared, speaker, CaptureStatus { state: CaptureState::Error, source: capture.description.clone(), error: Some(message) });
+                set_capture_status(shared, *speaker, CaptureStatus { state: CaptureState::Error, source: capture.description.clone(), error: Some(message) });
                 None
             }
         };
-        let ctx = Stream { speaker, shared: &shared, queue: &queue, vad: &vad, stop };
+        let ctx = Stream { speaker: *speaker, shared, queue, vad, stop };
         let failure = drain(&ctx, capture, silero, writer.as_mut());
         if !stop.load(Ordering::Relaxed) {
             if let Some(e) = &failure {
                 let _ = shared.events.send(Event::Error { message: format!("{}: {e}", speaker.as_str()), kind: None });
             }
             let error = failure.map_or_else(|| "capture stopped, restarting".into(), |e| format!("{e}, restarting"));
-            set_capture_status(&shared, speaker, CaptureStatus { state: CaptureState::Error, source: format!("{source:?}"), error: Some(error) });
+            set_capture_status(shared, *speaker, CaptureStatus { state: CaptureState::Error, source: format!("{source:?}"), error: Some(error) });
             sleep_unless_stopped(RETRY_DELAY, stop);
         }
     }
