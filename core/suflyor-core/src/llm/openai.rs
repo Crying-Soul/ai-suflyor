@@ -39,6 +39,7 @@ pub struct Provider {
 /// The presets the settings offer (`ui/src/shared/providers.ts` lists the same ids with labels and models).
 pub const PROVIDERS: &[Provider] = &[
     Provider { id: "openai", base_url: "https://api.openai.com/v1", auth: Auth::Bearer, vision: true },
+    Provider { id: "anthropic", base_url: "https://api.anthropic.com/v1", auth: Auth::Bearer, vision: true },
     Provider { id: "openrouter", base_url: "https://openrouter.ai/api/v1", auth: Auth::Bearer, vision: true },
     Provider { id: "deepseek", base_url: "https://api.deepseek.com", auth: Auth::Bearer, vision: false },
     Provider { id: "qwen", base_url: "https://dashscope-intl.aliyuncs.com/compatible-mode/v1", auth: Auth::Bearer, vision: true },

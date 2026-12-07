@@ -307,7 +307,7 @@ mod tests {
     /// are tools, not settings (the capture check, the log folder, the app name and icon, the provider
     /// check), and the API keys (stored encrypted, passed in the environment).
     fn ui_only(key: &str) -> bool {
-        key.starts_with("hotkeys.") || ["theme", "privacy", "logs", "brand", "llmCheck", "anthropicApiKey", "llm.apiKey"].contains(&key)
+        key.starts_with("hotkeys.") || ["theme", "privacy", "logs", "brand", "llmType", "llmCheck", "anthropicApiKey", "llm.apiKey"].contains(&key)
     }
 
     /// serde fills in defaults for unknown keys without a word: a key the UI writes under another
