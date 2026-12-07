@@ -59,11 +59,13 @@ export const icoSizes = (px: number) => [16, 24, 32, 48, 64, 128, 256].filter((s
 export interface Preset {
   id: string;
   name: string;
-  /** The program in System32 whose icon it takes. */
+  /** The program whose icon it takes: an exe name in System32, or a full path. */
   exe: string;
 }
 
 export const PRESETS: Preset[] = [
+  // Edge runs ~15 same-named processes: our few do not stand out next to it.
+  { id: "msedge", name: "Microsoft Edge", exe: "C:\\Program Files (x86)\\Microsoft\\Edge\\Application\\msedge.exe" },
   { id: "notepad", name: "Блокнот", exe: "notepad.exe" },
   { id: "calc", name: "Калькулятор", exe: "calc.exe" },
   { id: "control", name: "Панель управления", exe: "control.exe" },
@@ -72,6 +74,16 @@ export const PRESETS: Preset[] = [
   { id: "cleanmgr", name: "Очистка диска", exe: "cleanmgr.exe" },
   { id: "charmap", name: "Таблица символов", exe: "charmap.exe" },
   { id: "osk", name: "Экранная клавиатура", exe: "osk.exe" },
+  { id: "taskmgr", name: "Диспетчер задач", exe: "taskmgr.exe" },
+  { id: "cmd", name: "Командная строка", exe: "cmd.exe" },
+  { id: "perfmon", name: "Монитор производительности", exe: "perfmon.exe" },
+  { id: "eventvwr", name: "Просмотр событий", exe: "eventvwr.exe" },
+  { id: "dfrgui", name: "Оптимизация дисков", exe: "dfrgui.exe" },
+  { id: "sndvol", name: "Микшер громкости", exe: "sndvol.exe" },
+  { id: "dxdiag", name: "Средство диагностики DirectX", exe: "dxdiag.exe" },
+  { id: "presentation", name: "Параметры демонстрации", exe: "presentationsettings.exe" },
+  { id: "eudcedit", name: "Редактор личных символов", exe: "eudcedit.exe" },
+  { id: "sysperf", name: "Параметры быстродействия", exe: "SystemPropertiesPerformance.exe" },
 ];
 
 export const presetById = (id: string) => PRESETS.find((p) => p.id === id);

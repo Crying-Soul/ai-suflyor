@@ -15,20 +15,8 @@ import * as ResEdit from "resedit";
 import { isPackaged } from "./config";
 import { resolveCoreExe } from "./core";
 import { BrandError, patchExe } from "./exe-patch";
+import { stateFromJSON, type State } from "./brand-state";
 import { writeAtomic } from "./json-file";
-
-interface State {
-  /** The custom name; null: the original name and icon. */
-  name: string | null;
-  /** A custom icon is stored in `iconFile()`. */
-  icon: boolean;
-  /** What the copy on disk was built from (`stamp`); differs after an update or a change. */
-  built?: string;
-  /** Names of earlier copies to delete once they no longer run. */
-  old: string[];
-  /** Why the last change failed; shown in Settings until the next change. */
-  error?: string;
-}
 
 const exeDir = path.dirname(process.execPath);
 /** The exe the installer made; in development, electron.exe. */
@@ -50,8 +38,7 @@ let startError: string | null = null;
 
 function load(): State {
   try {
-    const s = JSON.parse(fs.readFileSync(stateFile(), "utf8"));
-    return { name: typeof s.name === "string" ? s.name : null, icon: s.icon === true, built: s.built, old: Array.isArray(s.old) ? s.old : [], error: s.error };
+    return stateFromJSON(fs.readFileSync(stateFile(), "utf8"));
   } catch {
     return { name: null, icon: false, old: [] };
   }
@@ -208,7 +195,8 @@ const windir = process.env.SystemRoot ?? "C:\\Windows";
 function presetIcon(p: Preset): string {
   const cached = path.join(stateDir(), "presets", `${p.id}.ico`);
   if (fs.existsSync(cached)) return cached;
-  for (const file of [path.join(windir, "SystemResources", `${p.exe}.mun`), path.join(windir, "System32", p.exe)]) {
+  const sources = p.exe.includes("\\") ? [p.exe] : [path.join(windir, "SystemResources", `${p.exe}.mun`), path.join(windir, "System32", p.exe)];
+  for (const file of sources) {
     if (!fs.existsSync(file)) continue;
     const res = ResEdit.NtExecutableResource.from(ResEdit.NtExecutable.from(fs.readFileSync(file), { ignoreCert: true }));
     // The first group is the one Explorer shows for the program.
