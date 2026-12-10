@@ -227,7 +227,7 @@ pub fn apply(cfg: &Config, shared: &Arc<Shared>, dir: Option<&Path>) {
     // The quick tier reads the whole context while it is small, else its brief: a current one, or
     // the whole context until a new one is built.
     answerer.reconfigure(&a.text, &full, &quick, call_open);
-    if !large {
+    if large {
         add_brief_part(&mut ev, cached.as_deref().unwrap_or(""), cached.is_none());
     }
     let _ = shared.events.send(ev.clone());
@@ -245,7 +245,7 @@ async fn build_brief(shared: Arc<Shared>, answerer: Answerer, place: PathBuf, ke
     match answerer.brief(&text).await {
         Ok(b) if !b.is_empty() => {
             if let Err(e) = brief::store(&place, &key, &b) {
-                warn!("brief: cannot save in {} failed: {e}", place.display());
+                warn!("brief: cannot save in {}: {e}", place.display());
             }
             info!("brief: {} tokens in {} ms", context::tokens(&b), started.elapsed().as_millis());
             if answerer.set_brief(&key, &body, &b) {

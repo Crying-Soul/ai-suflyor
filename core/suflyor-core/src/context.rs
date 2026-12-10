@@ -201,10 +201,21 @@ impl Assembled {
     }
 
     /// Appends a notes block to `body` (the system context when a brief stands in for the files).
+    /// The same budgets as the files: on this path the notes replace them in the system prompt.
     fn push_body(&mut self, tag: &str, attrs: &str, body: &str) {
         let body = body.trim();
         if body.is_empty() {
             return;
+        }
+        let left = TOTAL_TOKENS.saturating_sub(tokens(&self.body));
+        let cap = DOC_TOKENS.min(left);
+        if cap < 200 {
+            self.warnings.push(format!("{tag}: заметки не поместились, бюджет {TOTAL_TOKENS} токенов исчерпан"));
+            return;
+        }
+        let (body, truncated) = cut(body, cap);
+        if truncated {
+            self.warnings.push(format!("{tag}: заметки обрезаны до ~{cap} токенов"));
         }
         let open = if attrs.is_empty() { format!("<{tag}>") } else { format!("<{tag} {attrs}>") };
         self.body.push_str(&format!("{open}\n{body}\n</{tag}>\n\n"));
