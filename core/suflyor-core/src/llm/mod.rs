@@ -291,7 +291,7 @@ impl Session {
             Session::Code(s) => s.set_system(system),
             Session::OpenAi(s) => s.set_system(system),
             #[cfg(test)]
-            Session::Mock(_) => {}
+            Session::Mock(s) => s.set_system(system),
         }
     }
 
@@ -338,6 +338,7 @@ Confident and plain: no bureaucratic phrasing, no superlatives.\n\n\
 Language: the spoken paragraph is in the language the other side speaks, since the user says it aloud. \
 The bullets are in the user's language ({user_language}), technical terms stay in English. Code and its comments are in English.\n\n\
 Context about the user, the company and this call may follow in <about_user>, <document>, <company>, <previous_calls>, <this_call> and <prepared_answers>. \
+With a large corpus the documents are condensed in <brief>; excerpts of the same documents, retrieved for the current question, arrive in <context> blocks of the turns: prefer them for exact numbers, names and requirements, the brief for the big picture. \
 Bring in the user's own experience only when the question is about it (their projects, \"tell me about\", \"have you\", \"how did you\") or asks for an example; \
 for theory and how-things-work questions, answer the topic itself without personal stories. \
 When experience is used, take it from <about_user> and the documents; never invent experience the user does not have. \
@@ -361,6 +362,7 @@ Answer in the language of the question; the user's own language is {user_languag
 Mention the user's experience from the context below only when the question is about it; never invent it or its numbers. \
 If the user lacks that experience, the line names the closest real one. \
 If <prepared_answers> or the brief has an answer to this question, the line is its key point. \
+Excerpts of the documents retrieved for the question arrive in <context> blocks: their exact numbers and names are trustworthy. \
 An attached image is the user's screen: if it shows code or a task, the line is about that.";
 
 const SUMMARY_SYSTEM: &str = "You summarize a finished call for the user, who will read it before the next call with the same people. \
@@ -501,8 +503,9 @@ pub enum Screen {
     Unchanged,
 }
 
-/// User turn: the transcript since the previous turn, a note about the screen, then the question.
-pub fn turn_text(new: &[FinalSegment], question: &str, screen: Screen) -> String {
+/// User turn: the transcript since the previous turn, a note about the screen, the retrieved
+/// document excerpts for this question, then the question.
+pub fn turn_text(new: &[FinalSegment], question: &str, screen: Screen, context: &str) -> String {
     let mut t = String::new();
     if !new.is_empty() {
         t.push_str("<transcript>\n");
@@ -513,6 +516,9 @@ pub fn turn_text(new: &[FinalSegment], question: &str, screen: Screen) -> String
         Screen::None => {}
         Screen::Attached => t.push_str("<screen>The attached image is the user's screen now.</screen>\n"),
         Screen::Unchanged => t.push_str("<screen>Unchanged since the previous screenshot; use that image.</screen>\n"),
+    }
+    if !context.is_empty() {
+        t.push_str(context);
     }
     if question.is_empty() && screen != Screen::None {
         t.push_str("<question>Look at the screen: if there is a task, code or a question, solve or answer it.</question>");
@@ -549,11 +555,11 @@ mod tests {
         // Pause over 1.5 s: a new question, even without a "me" line in between.
         let gap = vec![seg(Speaker::Them, 0, "Первый?"), seg(Speaker::Them, 9_000, "Второй?")];
         assert_eq!(question(&gap), ("Второй?".into(), Some(9_000)));
-        assert!(turn_text(&[], "", Screen::None).contains("No question yet"));
+        assert!(turn_text(&[], "", Screen::None, "").contains("No question yet"));
         assert!(system_prompt(true, "", "ru").contains("the user's own language is Russian."));
-        let t = turn_text(&[], "", Screen::Attached);
+        let t = turn_text(&[], "", Screen::Attached, "");
         assert!(t.contains("<screen>The attached") && t.contains("Look at the screen"));
-        assert!(turn_text(&[], "Почему?", Screen::Unchanged).contains("Unchanged since"));
+        assert!(turn_text(&[], "Почему?", Screen::Unchanged, "").contains("Unchanged since"));
         let turn = Turn { text: "q".into(), image: Some(std::sync::Arc::new(vec![1, 2, 3])) };
         let c = turn.content();
         assert_eq!((c[0]["type"].as_str(), c[0]["source"]["data"].as_str(), c[1]["text"].as_str()), (Some("image"), Some("AQID"), Some("q")));

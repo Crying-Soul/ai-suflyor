@@ -226,18 +226,17 @@ struct Contexts {
     full: String,
     quick: String,
     tokens: u64,
+    /// Searched per question while the brief stands in for the files.
+    corpus: rag::Index,
 }
 
 fn contexts(cfg: &Config, profile: &Path, call: Option<&Path>) -> Contexts {
-    let a = context::assemble(profile, call, "", &[]);
+    let mut a = context::assemble(profile, call, "", &[]);
     let place = call.map_or_else(|| profile.to_path_buf(), Path::to_path_buf);
     let cached = brief::cached(&place, &brief::key(&a.text));
-    let full = brief::with_prepared(&a.text, cached.as_deref());
-    let quick = match &cached {
-        Some(b) if cfg.two_tier && a.tokens() >= brief::MIN_TOKENS => b.clone(),
-        _ => full.clone(),
-    };
-    Contexts { full, quick, tokens: a.tokens() }
+    let (full, quick) = brief::systems(&a, cached.as_deref(), cfg.two_tier);
+    let corpus = if brief::stands_in(&a, cfg.two_tier) { rag::Index::build(std::mem::take(&mut a.corpus)) } else { rag::Index::default() };
+    Contexts { full, quick, tokens: a.tokens(), corpus }
 }
 
 async fn one_turn(cfg: &Config, tier: Tier, system: String, model: &str, text: String) -> Result<String> {
@@ -303,7 +302,7 @@ pub async fn run(cfg: &Config, dir: &Path, out: Option<PathBuf>, judge: bool, ba
         };
         let (full_ctx, quick_ctx) = (&ctx.full, &ctx.quick);
         let segs = segments(case);
-        let turn = llm::turn_text(&segs, &case.question, llm::Screen::None);
+        let turn = llm::turn_text(&segs, &case.question, llm::Screen::None, &ctx.corpus.retrieve(&case.question, rag::TOP_K));
         let known = format!("{full_ctx}\n{turn}");
         let quick = one_turn(cfg, Tier::Quick, llm::system_prompt(true, quick_ctx, &cfg.user_language), &cfg.quick_model, turn.clone());
         let full = one_turn(cfg, Tier::Full, llm::system_prompt(false, full_ctx, &cfg.user_language), &cfg.model, turn.clone());

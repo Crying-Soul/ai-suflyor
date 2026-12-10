@@ -21,13 +21,15 @@ pub struct MockSession {
     pub fail: bool,
     /// Warm-ups never finish (a backend that hangs on start).
     pub warm_stall: bool,
+    /// The system prompt `set_system` last put here (test assertions read it).
+    pub system: Arc<Mutex<String>>,
     fresh: bool,
 }
 
 impl MockSession {
     pub fn new(delay: Duration, reply: Vec<&'static str>, stall: usize) -> (MockSession, Seen) {
         let seen = Seen::default();
-        (MockSession { delay, reply, stall, seen: seen.clone(), fail: false, warm_stall: false, fresh: true }, seen)
+        (MockSession { delay, reply, stall, seen: seen.clone(), fail: false, warm_stall: false, system: Default::default(), fresh: true }, seen)
     }
 
     pub fn prepare(&mut self) -> bool {
@@ -43,6 +45,11 @@ impl MockSession {
 
     pub fn reset(&mut self) {
         self.fresh = true;
+    }
+
+    /// Stores the system prompt where test assertions can read it.
+    pub fn set_system(&self, system: String) {
+        *self.system.lock().unwrap() = system;
     }
 
     pub async fn ask(&self, turn: &Turn, out: &mut (dyn FnMut(Chunk) + Send)) -> Result<()> {

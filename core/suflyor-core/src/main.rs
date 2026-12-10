@@ -69,6 +69,8 @@ pub struct Shared {
     pub answer_ids: Mutex<call::AnswerIds>,
     /// The brief being made in the background (`call::apply`), if any.
     pub brief_task: Mutex<Option<tokio::task::AbortHandle>>,
+    /// BM25 over the call's documents; empty while the context is small (the files are in the system prompt).
+    pub corpus: RwLock<rag::Index>,
     /// `Status::mute_me` / `mute_them` by `Speaker::idx`, mirrored by `update_status`: the audio threads read them per chunk.
     pub muted: [AtomicBool; 2],
 }
@@ -88,6 +90,7 @@ impl Shared {
             notes: Default::default(),
             answer_ids: Default::default(),
             brief_task: Default::default(),
+            corpus: Default::default(),
             muted: Default::default(),
         }
     }
@@ -264,12 +267,20 @@ fn main() -> Result<()> {
                 anyhow::bail!("no call directory {}", d.display());
             }
             let a = context::assemble(&cfg.profile_dir(), dir, &cfg.user_context, &cfg.glossary);
-            // As the full tier gets it: with the prepared answers of a current brief.
+            // As the full tier gets it: brief::systems with a current brief; two_tier gates the brief path.
             let place = dir.map_or_else(|| cfg.profile_dir(), PathBuf::from);
-            let full = brief::with_prepared(&a.text, brief::cached(&place, &brief::key(&a.text)).as_deref());
+            let cached = brief::cached(&place, &brief::key(&a.text));
+            let (full, _) = brief::systems(&a, cached.as_deref(), cfg.two_tier);
             println!("{}", llm::system_prompt(false, &full, &cfg.user_language));
             // Read by the «Звонки» window: Russian, one line each.
             eprintln!("≈{} токенов. Глоссарий: {}", a.tokens(), if a.glossary.is_empty() { "пусто".into() } else { a.glossary.join(", ") });
+            let files = a.corpus.iter().map(|c| c.name.as_str()).collect::<std::collections::BTreeSet<_>>().len();
+            eprintln!(
+                "корпус: {} чанков из {} файлов; поиск в turn: {}",
+                a.corpus.len(),
+                files,
+                if brief::stands_in(&a, cfg.two_tier) { "вкл" } else { "выкл" }
+            );
             for w in &a.warnings {
                 eprintln!("{w}");
             }

@@ -16,6 +16,7 @@ audio.workspace = true
 vad.workspace = true
 stt.workspace = true
 textproc.workspace = true
+rag.workspace = true
 reqwest = { version = "0.13", default-features = false, features = ["rustls", "stream", "json", "http2", "system-proxy"] }
 futures-util = "0.3"
 # .docx files (docx.rs); already in the tree through pdf-extract.

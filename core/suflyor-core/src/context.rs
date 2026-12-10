@@ -10,10 +10,8 @@ use protocol::ContextPart as Part;
 use serde::{Deserialize, Serialize};
 use tracing::warn;
 
-/// Rough tokens for a text: Cyrillic runs ~2.5–3 characters a token, Latin ~4. Errs high.
-pub fn tokens(s: &str) -> u64 {
-    (s.chars().count() as u64).div_ceil(3)
-}
+/// The token estimate lives in `rag` (one heuristic, one place) and is re-exported here.
+pub use rag::tokens;
 
 /// One document may take at most this many tokens; the rest is cut and the UI warned.
 const DOC_TOKENS: u64 = 60_000;
@@ -162,8 +160,12 @@ fn tidy(s: &str) -> String {
 
 #[derive(Debug, Default)]
 pub struct Assembled {
-    /// The block appended to the system prompt.
+    /// The block appended to the system prompt (small context) and the brief's source material.
     pub text: String,
+    /// `text` without the file documents: the system context when a brief stands in for the files.
+    pub body: String,
+    /// The files as retrieval chunks (`rag`): searched per question when the brief stands in.
+    pub corpus: Vec<rag::Chunk>,
     pub glossary: Vec<String>,
     pub parts: Vec<Part>,
     pub warnings: Vec<String>,
@@ -198,6 +200,16 @@ impl Assembled {
         self.parts.push(Part { name, tokens: tokens(&body), truncated });
     }
 
+    /// Appends a notes block to `body` (the system context when a brief stands in for the files).
+    fn push_body(&mut self, tag: &str, attrs: &str, body: &str) {
+        let body = body.trim();
+        if body.is_empty() {
+            return;
+        }
+        let open = if attrs.is_empty() { format!("<{tag}>") } else { format!("<{tag} {attrs}>") };
+        self.body.push_str(&format!("{open}\n{body}\n</{tag}>\n\n"));
+    }
+
     /// `label`: how the UI names the node; `source`: the same in the prompt. Without notes the tag
     /// still carries the node's title, so the model knows the company even from documents alone.
     /// `lead`: a line put before the notes (the stage of a call).
@@ -208,8 +220,10 @@ impl Assembled {
             None => notes,
         };
         self.push(format!("{label}: context.md"), tag, attrs, &notes);
+        self.push_body(tag, attrs, &notes);
         for (name, text) in &node.files {
             self.push(format!("{label}: {name}"), "document", &format!("source=\"{source}\" name=\"{}\"", attr(name)), text);
+            self.corpus.extend(rag::chunk(source, name, text));
         }
     }
 }
@@ -262,8 +276,10 @@ pub fn assemble(profile_dir: &Path, call: Option<&Path>, fallback_about: &str, b
     let profile = Node::load(profile_dir);
     let about = if profile.notes.trim().is_empty() { fallback_about } else { profile.notes.as_str() };
     a.push("Обо мне: context.md".into(), "about_user", "", about);
+    a.push_body("about_user", "", about);
     for (name, text) in &profile.files {
         a.push(format!("Обо мне: {name}"), "document", &format!("source=\"profile\" name=\"{}\"", attr(name)), text);
+        a.corpus.extend(rag::chunk("profile", name, text));
     }
     let mut glossaries = vec![profile.meta.glossary.clone()];
 
@@ -278,6 +294,7 @@ pub fn assemble(profile_dir: &Path, call: Option<&Path>, fallback_about: &str, b
             if !prev.is_empty() {
                 let body = prev.iter().map(|(t, s)| format!("## {t}\n{}", s.trim())).collect::<Vec<_>>().join("\n\n");
                 a.push("Прошлые звонки".into(), "previous_calls", "", &body);
+                a.push_body("previous_calls", "", &body);
             }
             glossaries.insert(0, f.meta.glossary.clone());
         }
@@ -350,6 +367,11 @@ mod tests {
         assert!(!a.text.contains("logo.png"));
         assert_eq!(a.glossary, vec!["YDB", "kafka", "Go", "Redis"]);
         assert_eq!((a.title.as_str(), a.folder.as_str()), ("Системный дизайн", "Яндекс"));
+        assert!(
+            a.body.contains("<about_user>") && a.body.contains("Бэкенд на Go") && a.body.contains("<previous_calls>") && a.body.contains("Интервьюер: Анна.")
+        );
+        assert!(!a.body.contains("Senior Go"), "files stay out of body: they are the searched corpus");
+        assert!(a.corpus.iter().any(|c| c.name == "vacancy.md" && c.source == "company" && c.text.contains("Senior Go в Маркет")));
     }
 
     #[test]

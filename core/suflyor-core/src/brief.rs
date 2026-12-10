@@ -61,6 +61,39 @@ pub fn store(dir: &Path, key: &str, body: &str) -> std::io::Result<()> {
     std::fs::write(dir.join(FILE), format!("{}\n{}\n", header(key), body.trim()))
 }
 
+/// True when the brief stands in for the files in the system prompt (and the corpus is searched):
+/// the quick tier is on and the whole context is over `MIN_TOKENS`.
+pub fn stands_in(a: &crate::context::Assembled, quick: bool) -> bool {
+    quick && a.tokens() >= MIN_TOKENS
+}
+
+/// The system context of each tier for `a` with a current `brief`, as `call::apply` hands them
+/// over. Small context: both tiers read everything (a brief only lends its prepared answers).
+/// Large: both read the notes plus the brief standing in for the files; until the brief is built
+/// in the background, both read the whole context.
+pub fn systems(a: &crate::context::Assembled, brief: Option<&str>, quick: bool) -> (String, String) {
+    if !stands_in(a, quick) {
+        let full = with_prepared(&a.text, brief);
+        return (full.clone(), full);
+    }
+    match brief {
+        Some(b) => {
+            let ctx = for_system(&a.body, Some(b));
+            (with_prepared(&ctx, Some(b)), ctx)
+        }
+        None => (a.text.clone(), a.text.clone()),
+    }
+}
+
+/// The system context of a large corpus: the notes stay verbatim, the brief stands in for the
+/// files. A few notes repeat inside the brief (it condenses the same materials) — they are small.
+pub fn for_system(body: &str, brief: Option<&str>) -> String {
+    match brief {
+        Some(b) if !b.trim().is_empty() => format!("{}\n<brief>\n{}\n</brief>\n", body.trim_end(), b.trim()),
+        _ => body.to_string(),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -90,5 +123,26 @@ mod tests {
         let c = with_prepared("<about_user>\nGo\n</about_user>\n\n", Some(b));
         assert!(c.starts_with("<about_user>") && c.ends_with("Простота.\n</prepared_answers>\n\n"), "{c}");
         assert_eq!(with_prepared("ctx", None), "ctx");
+    }
+
+    #[test]
+    fn small_context_gets_everything_large_gets_the_brief() {
+        let small =
+            crate::context::Assembled { text: "заметки".into(), body: "<about_user>\nзаметки\n</about_user>\n\n".into(), ..Default::default() };
+        assert_eq!(systems(&small, None, true), (small.text.clone(), small.text.clone()));
+        assert!(!stands_in(&small, true));
+        // Large: the notes stay, the brief stands in for the files; the full tier also gets prepared.
+        let large = crate::context::Assembled {
+            text: format!("{}файл", "x".repeat(24_000)), // ≥ MIN_TOKENS
+            body: "<about_user>\nзаметки\n</about_user>\n\n".into(),
+            ..Default::default()
+        };
+        let brief = "## Стек\nGo\n\n<!-- prepared -->\n## Вероятные вопросы\n- Почему Go? — Простота.";
+        let (full, quick) = systems(&large, Some(brief), true);
+        assert!(full.starts_with("<about_user>") && full.contains("<brief>") && full.contains("<prepared_answers>"), "{full}");
+        assert!(!full.contains(&"x".repeat(50)), "the files stand in: {full}");
+        assert!(quick.contains("<brief>") && !quick.contains("<prepared_answers>"), "{quick}");
+        assert!(stands_in(&large, true));
+        assert!(!stands_in(&large, false), "no quick tier: no brief path");
     }
 }

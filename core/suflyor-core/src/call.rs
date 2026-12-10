@@ -194,7 +194,9 @@ pub fn apply(cfg: &Config, shared: &Arc<Shared>, dir: Option<&Path>) {
     if let Some(old) = old {
         old.abort();
     }
-    let a = context::assemble(&cfg.profile_dir(), dir, &cfg.user_context, &cfg.glossary);
+    // A stale `build_brief` past its last await must not apply: the key goes stale synchronously.
+    answerer.invalidate_context();
+    let mut a = context::assemble(&cfg.profile_dir(), dir, &cfg.user_context, &cfg.glossary);
     for w in &a.warnings {
         warn!("context: {w}");
     }
@@ -211,40 +213,42 @@ pub fn apply(cfg: &Config, shared: &Arc<Shared>, dir: Option<&Path>) {
     let place = dir.map_or_else(|| cfg.profile_dir(), Path::to_path_buf);
     let key = brief::key(&a.text);
     let cached = brief::cached(&place, &key);
-    // A current brief (made here or by «Подготовить») lends its prepared answers to the full tier.
-    // One built later, mid-call, does not: restarting the full tier would cut off an answer.
-    let full = brief::with_prepared(&a.text, cached.as_deref());
+    // A current brief is part of the systems below: a large context gets the brief in place of the
+    // files (the notes stay verbatim), a small one keeps everything and lends only the prepared answers.
+    let large = brief::stands_in(&a, answerer.has_quick());
+    let (full, quick) = brief::systems(&a, cached.as_deref(), answerer.has_quick());
+    // Both tiers search the files per question (`rag`); below the threshold the files are already
+    // in the system prompt, so there is nothing to search. `a.corpus` moves into the index.
+    *shared.corpus.write().unwrap() = if large { rag::Index::build(std::mem::take(&mut a.corpus)) } else { rag::Index::default() };
     if let Some(p) = cached.as_deref().and_then(brief::prepared) {
         add_part(&mut ev, PREPARED_PART, p);
     }
     let call_open = dir.is_some();
     // The quick tier reads the whole context while it is small, else its brief: a current one, or
     // the whole context until a new one is built.
-    let small = !answerer.has_quick() || a.tokens() < brief::MIN_TOKENS;
-    let quick = if small { &full } else { cached.as_ref().unwrap_or(&a.text) };
-    answerer.reconfigure(&a.text, &full, quick, call_open);
-    if !small {
+    answerer.reconfigure(&a.text, &full, &quick, call_open);
+    if !large {
         add_brief_part(&mut ev, cached.as_deref().unwrap_or(""), cached.is_none());
     }
     let _ = shared.events.send(ev.clone());
-    if small || cached.is_some() {
+    if !large || cached.is_some() {
         return;
     }
     info!("brief: building for {}", place.display());
-    let task = tokio::spawn(build_brief(shared.clone(), answerer, place, key, a.text, ev));
+    let task = tokio::spawn(build_brief(shared.clone(), answerer, place, key, a.text, a.body.clone(), ev));
     *shared.brief_task.lock().unwrap() = Some(task.abort_handle());
 }
 
-/// Makes and saves the brief of `text`, then switches the quick tier to it (unless the context changed meanwhile).
-async fn build_brief(shared: Arc<Shared>, answerer: Answerer, place: PathBuf, key: String, text: String, mut ev: Event) {
+/// Makes and saves the brief of `text`, then switches both tiers to it (unless the context changed meanwhile).
+async fn build_brief(shared: Arc<Shared>, answerer: Answerer, place: PathBuf, key: String, text: String, body: String, mut ev: Event) {
     let started = std::time::Instant::now();
     match answerer.brief(&text).await {
         Ok(b) if !b.is_empty() => {
             if let Err(e) = brief::store(&place, &key, &b) {
-                warn!("brief: cannot save in {}: {e}", place.display());
+                warn!("brief: cannot save in {} failed: {e}", place.display());
             }
             info!("brief: {} tokens in {} ms", context::tokens(&b), started.elapsed().as_millis());
-            if answerer.set_brief(&key, &b) {
+            if answerer.set_brief(&key, &body, &b) {
                 add_brief_part(&mut ev, &b, false);
                 let _ = shared.events.send(ev);
             }

@@ -25,6 +25,8 @@ struct Req {
     trigger: Trigger,
     question: String,
     q_t: Option<u64>,
+    /// The document excerpts retrieved for this question (`Shared::corpus`); both tiers get the same.
+    context: Arc<String>,
     segs: Arc<Vec<FinalSegment>>,
     shot: Option<Arc<Shot>>,
     /// File name of the shot saved in the open call.
@@ -146,6 +148,13 @@ impl Answerer {
         a
     }
 
+    /// Marks the current context stale: a brief finishing for it must not be applied (`set_brief`
+    /// compares this key). Synchronous, unlike `reconfigure`: `apply` calls it before anything
+    /// async, so a `build_brief` already past its last await cannot race the new context in.
+    pub fn invalidate_context(&self) {
+        *self.context_key.lock().unwrap() = String::new();
+    }
+
     /// Stops the tiers (each after its answer in progress) and auto-detect: a new answerer takes over.
     pub fn stop(&self) {
         self.send_all(|| Msg::Stop);
@@ -223,6 +232,8 @@ impl Answerer {
     ) -> u64 {
         self.maybe_compact(shared, segs);
         let (question, q_t) = question.unwrap_or_else(|| llm::question(segs));
+        // Both tiers get the same excerpts: quick must not contradict the full answer.
+        let ctx = Arc::new(shared.corpus.read().unwrap().retrieve(&question, rag::TOP_K));
         let model = shared.status.lock().unwrap().model.clone();
         let turn = self.next_id();
         let shot = shot.map(Arc::new);
@@ -241,6 +252,7 @@ impl Answerer {
             trigger,
             question: question.clone(),
             q_t,
+            context: ctx.clone(),
             segs: segs.clone(),
             shot: shot.clone(),
             shot_file: shot_file.clone(),
@@ -289,14 +301,18 @@ impl Answerer {
         }
     }
 
-    /// A brief finished: the quick tier switches to it, unless the context changed meanwhile.
-    pub fn set_brief(&self, key: &str, brief: &str) -> bool {
+    /// A brief finished: both tiers switch to it (the notes stay verbatim, the brief stands in for
+    /// the files), unless the context changed meanwhile.
+    pub fn set_brief(&self, key: &str, body: &str, brief: &str) -> bool {
         if *self.context_key.lock().unwrap() != key {
             return false;
         }
+        let warm = self.warm_cache.load(Ordering::Relaxed);
+        let quick_ctx = crate::brief::for_system(body, Some(brief));
+        let full_ctx = crate::brief::with_prepared(&quick_ctx, Some(brief));
+        let _ = self.full.send(Msg::Reconfigure { system: llm::system_prompt(false, &full_ctx, &self.cfg.user_language), warm_cache: warm });
         if let Some((tx, _)) = &self.quick {
-            let system = llm::system_prompt(true, brief, &self.cfg.user_language);
-            let _ = tx.send(Msg::Reconfigure { system, warm_cache: self.warm_cache.load(Ordering::Relaxed) });
+            let _ = tx.send(Msg::Reconfigure { system: llm::system_prompt(true, &quick_ctx, &self.cfg.user_language), warm_cache: warm });
         }
         true
     }
@@ -542,13 +558,16 @@ struct TierActor {
     last_screen: Option<u64>,
     /// A message that arrived during an answer, handled next.
     pending: Option<Msg>,
+    /// A system prompt that arrived during an answer: applied after the current answer, it never
+    /// cuts one short (a mid-call brief would otherwise cancel a live answer).
+    pending_system: Option<Msg>,
     stopping: bool,
 }
 
 impl TierActor {
     fn spawn(tier: Tier, session: Session, model: String, shared: Arc<Shared>) -> mpsc::UnboundedSender<Msg> {
         let (tx, rx) = mpsc::unbounded_channel();
-        let actor = TierActor { tier, session, model, shared, rx, sent: 0, last_screen: None, pending: None, stopping: false };
+        let actor = TierActor { tier, session, model, shared, rx, sent: 0, last_screen: None, pending: None, pending_system: None, stopping: false };
         tokio::spawn(actor.run());
         tx
     }
@@ -558,9 +577,12 @@ impl TierActor {
         while !self.stopping {
             let msg = match self.pending.take() {
                 Some(m) => m,
-                None => match self.rx.recv().await {
+                None => match self.pending_system.take() {
                     Some(m) => m,
-                    None => break,
+                    None => match self.rx.recv().await {
+                        Some(m) => m,
+                        None => break,
+                    },
                 },
             };
             match msg {
@@ -661,7 +683,12 @@ impl TierActor {
                 }
                 Msg::Cancel { .. } => {}
                 other => {
-                    self.pending = Some(other);
+                    // A system prompt waits in its own slot: an ask that follows still cuts the answer.
+                    if matches!(other, Msg::Reconfigure { .. }) {
+                        self.pending_system = Some(other);
+                    } else {
+                        self.pending = Some(other);
+                    }
                     break;
                 }
             }
@@ -788,7 +815,7 @@ impl TierActor {
             }
         };
         let image = (screen == llm::Screen::Attached).then(|| req.shot.as_ref().map(|s| Arc::new(s.image.clone()))).flatten();
-        let turn = llm::Turn { text: earlier + &llm::turn_text(&req.segs[self.sent.min(req.segs.len())..], &req.question, screen), image };
+        let turn = llm::Turn { text: earlier + &llm::turn_text(&req.segs[self.sent.min(req.segs.len())..], &req.question, screen, &req.context), image };
         // A cancelled turn resends its segments: an early one may hold a text the final changed.
         let sent_before = self.sent;
         self.sent = req.segs.len();
@@ -842,6 +869,8 @@ impl TierActor {
                         Some(Msg::Cancel { turn }) if turn != req.turn => {}
                         Some(Msg::Compact) => *compact = true,
                         Some(Msg::Stop) => self.stopping = true,
+                        // A new system prompt never cuts an answer: it applies when this one is done.
+                        Some(Msg::Reconfigure { system, warm_cache }) => self.pending_system = Some(Msg::Reconfigure { system, warm_cache }),
                         m => {
                             self.pending = m;
                             break Outcome::Interrupted;
@@ -862,6 +891,7 @@ impl TierActor {
 mod tests {
     use super::*;
     use crate::llm::mock::MockSession;
+    use crate::llm::mock::Seen;
     use protocol::Speaker;
 
     fn segs() -> Arc<Vec<FinalSegment>> {
@@ -877,6 +907,7 @@ mod tests {
             trigger: Trigger::Hotkey,
             question: "Что такое горутина?".into(),
             q_t: None,
+            context: Arc::new(String::new()),
             segs: segs(),
             shot,
             shot_file: None,
@@ -998,6 +1029,87 @@ mod tests {
         (a, shared, rx)
     }
 
+    /// An answerer on one mock tier, plus the mock's turn texts and system-prompt handle.
+    fn answerer_seen(delay: Duration) -> (Answerer, Arc<Shared>, mpsc::UnboundedReceiver<Event>, Seen) {
+        let (mock, seen) = MockSession::new(delay, vec!["ok"], 0);
+        let (full, shared, rx) = tier(mock);
+        let (auto, _) = mpsc::unbounded_channel();
+        let a = Answerer {
+            cfg: Arc::new(Config::default()),
+            full,
+            quick: None,
+            next_id: shared.ids.clone(),
+            auto,
+            context_key: Default::default(),
+            warm_cache: Default::default(),
+            events: shared.events.clone(),
+        };
+        (a, shared, rx, seen)
+    }
+
+    #[tokio::test]
+    async fn retrieved_excerpts_go_into_the_turn() {
+        let (a, shared, mut rx, seen) = answerer_seen(Duration::ZERO);
+        *shared.corpus.write().unwrap() = rag::Index::build(
+            ["# Kafka\nПартиции: ключ хешуется в партицию, порядок внутри партиции."].iter().flat_map(|t| rag::chunk("company", "stack.md", t)).collect(),
+        );
+        let turn = a.ask_on(&shared, Trigger::Hotkey, Some(("Как хешуется ключ в партицию kafka?".into(), None)), None, &segs());
+        // ask_on allocates the turn id first, then one answer id per tier; with no quick tier the answer is turn + 1.
+        assert_eq!(end(&mut rx, turn + 1).await, None);
+        let seen = seen.lock().unwrap();
+        assert!(seen.iter().any(|(t, _)| t.contains("<context>") && t.contains("stack.md")), "{seen:?}");
+    }
+
+    #[tokio::test]
+    async fn empty_corpus_means_no_context_block() {
+        let (a, shared, mut rx, seen) = answerer_seen(Duration::ZERO);
+        let turn = a.ask_on(&shared, Trigger::Hotkey, Some(("Что такое горутина?".into(), None)), None, &segs());
+        assert_eq!(end(&mut rx, turn + 1).await, None);
+        let seen = seen.lock().unwrap();
+        assert!(!seen.iter().any(|(t, _)| t.contains("<context>")), "{seen:?}");
+    }
+
+    #[tokio::test]
+    async fn set_brief_switches_both_tiers() {
+        let (qmock, _qseen) = MockSession::new(Duration::ZERO, vec!["ok"], 0);
+        let qsys = qmock.system.clone();
+        let (qtx, shared, _rx) = tier(qmock);
+        let (fmock, _fseen) = MockSession::new(Duration::ZERO, vec!["ok"], 0);
+        let fsys = fmock.system.clone();
+        let ftx = TierActor::spawn(Tier::Full, Session::Mock(fmock), "test".into(), shared.clone());
+        let (auto, _) = mpsc::unbounded_channel();
+        let a = Answerer {
+            cfg: Arc::new(Config::default()),
+            full: ftx,
+            quick: Some((qtx, "quick".into())),
+            next_id: shared.ids.clone(),
+            auto,
+            context_key: Arc::new(std::sync::Mutex::new("k".into())),
+            warm_cache: Default::default(),
+            events: shared.events.clone(),
+        };
+        let body = "<about_user>\nзаметки\n</about_user>\n\n";
+        let brief = "<!-- prepared -->\n## Вероятные вопросы\n- Почему Go? — Простота.";
+        assert!(a.set_brief("k", body, brief));
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        let (q, f) = (qsys.lock().unwrap().clone(), fsys.lock().unwrap().clone());
+        // Closing tags: the prompt templates mention `<prepared_answers>` in their instructions.
+        assert!(f.contains("</brief>") && f.contains("</prepared_answers>"), "{f}");
+        assert!(q.contains("</brief>") && !q.contains("</prepared_answers>"), "{q}");
+    }
+
+    #[tokio::test]
+    async fn a_system_prompt_never_cuts_an_answer_short() {
+        let (mock, _seen) = MockSession::new(Duration::from_millis(30), vec!["ok"], 0);
+        let sys = mock.system.clone();
+        let (tx, _shared, mut rx) = tier(mock);
+        tx.send(ask(1, None)).unwrap();
+        tokio::time::sleep(Duration::from_millis(10)).await;
+        tx.send(Msg::Reconfigure { system: "новый".into(), warm_cache: false }).unwrap();
+        assert_eq!(end(&mut rx, 1).await, None, "the answer is not cut short by a system prompt");
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        assert_eq!(sys.lock().unwrap().as_str(), "новый");
+    }
     fn them(t_ms: u64, text: &str) -> FinalSegment {
         FinalSegment { speaker: Speaker::Them, t_ms, end_ms: t_ms + 1000, text: text.into() }
     }
