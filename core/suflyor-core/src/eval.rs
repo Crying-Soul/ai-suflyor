@@ -302,7 +302,9 @@ pub async fn run(cfg: &Config, dir: &Path, out: Option<PathBuf>, judge: bool, ba
         };
         let (full_ctx, quick_ctx) = (&ctx.full, &ctx.quick);
         let segs = segments(case);
-        let turn = llm::turn_text(&segs, &case.question, llm::Screen::None, &ctx.corpus.retrieve(&case.question, rag::TOP_K));
+        let query = llm::retrieval_query(&segs, &case.question, 2);
+        let wide = llm::retrieval_query(&segs, &case.question, 8);
+        let turn = llm::turn_text(&segs, &case.question, llm::Screen::None, &ctx.corpus.retrieve_with(&query, (wide != query).then_some(&wide), rag::TOP_K));
         let known = format!("{full_ctx}\n{turn}");
         let quick = one_turn(cfg, Tier::Quick, llm::system_prompt(true, quick_ctx, &cfg.user_language), &cfg.quick_model, turn.clone());
         let full = one_turn(cfg, Tier::Full, llm::system_prompt(false, full_ctx, &cfg.user_language), &cfg.model, turn.clone());

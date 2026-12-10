@@ -233,7 +233,12 @@ impl Answerer {
         self.maybe_compact(shared, segs);
         let (question, q_t) = question.unwrap_or_else(|| llm::question(segs));
         // Both tiers get the same excerpts: quick must not contradict the full answer.
-        let ctx = Arc::new(shared.corpus.read().unwrap().retrieve(&question, rag::TOP_K));
+        // History in the query closes deixis; on an empty result retry with more history.
+        let corpus = shared.corpus.read().unwrap();
+        let query = llm::retrieval_query(segs, &question, 2);
+        let wide = llm::retrieval_query(segs, &question, 8);
+        let ctx = Arc::new(corpus.retrieve_with(&query, (wide != query).then_some(&wide), rag::TOP_K));
+        drop(corpus);
         let model = shared.status.lock().unwrap().model.clone();
         let turn = self.next_id();
         let shot = shot.map(Arc::new);

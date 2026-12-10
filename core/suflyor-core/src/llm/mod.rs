@@ -493,6 +493,26 @@ pub fn question(segs: &[FinalSegment]) -> (String, Option<u64>) {
     (text, Some(v[start].t_ms))
 }
 
+/// Retrieval query: the question plus up to `hist` segments outside it. History closes
+/// deixis («а вы там…») without an LLM rewrite — BM25 loses more from paraphrase than it
+/// gains (arXiv 2609.36700). `hist` = 2 normally, wider as a fallback when retrieval is empty.
+pub fn retrieval_query(segs: &[FinalSegment], question: &str, hist: usize) -> String {
+    let mut parts: Vec<&str> = if question.is_empty() { Vec::new() } else { vec![question] };
+    let mut added = 0;
+    for s in sorted(segs).iter().rev() {
+        if added >= hist {
+            break;
+        }
+        let t = s.text.as_str();
+        if t.is_empty() || question.contains(t) {
+            continue;
+        }
+        parts.push(t);
+        added += 1;
+    }
+    parts.join(" ")
+}
+
 /// What the turn says about the screen.
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub enum Screen {
@@ -564,6 +584,18 @@ mod tests {
         let c = turn.content();
         assert_eq!((c[0]["type"].as_str(), c[0]["source"]["data"].as_str(), c[1]["text"].as_str()), (Some("image"), Some("AQID"), Some("q")));
         assert_eq!(Turn::text("x").content().as_array().unwrap().len(), 1);
+    }
+
+    #[test]
+    fn retrieval_query_adds_history_outside_the_question() {
+        let segs = vec![seg(Speaker::Them, 1, "Работали с Kubernetes?"), seg(Speaker::Me, 3, "Да, два года."), seg(Speaker::Them, 5, "А Postgres?")];
+        let q = question(&segs).0;
+        assert_eq!(q, "А Postgres?");
+        assert_eq!(retrieval_query(&segs, &q, 2), "А Postgres? Да, два года. Работали с Kubernetes?");
+        // hist = 0: the question only
+        assert_eq!(retrieval_query(&segs, &q, 0), q);
+        // empty question (hotkey ask): history alone
+        assert_eq!(retrieval_query(&segs, "", 2), "А Postgres? Да, два года.");
     }
 }
 

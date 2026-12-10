@@ -160,20 +160,31 @@ impl Index {
         ranked.into_iter().map(|(i, _)| &self.chunks[i as usize]).collect()
     }
 
-    /// The `k` best chunks for `query`, rendered for a turn; empty for no match. Stops before the
-    /// excerpts pass the turn budget: chunks rank monotonically, so the rest adds nothing.
+    /// The `k` best chunks for `query`, rendered for a turn; empty for no match. Chunks that
+    /// do not fit the turn budget are skipped: the budget is spent on the next ones in rank.
     pub fn retrieve(&self, query: &str, k: usize) -> String {
         let mut s = String::new();
         let mut used = 0;
         for c in self.search(query, k) {
             let t = tokens(&c.text);
             if used + t > TURN_TOKENS {
-                break;
+                continue;
             }
             used += t;
             s.push_str(&render(std::slice::from_ref(&c)));
         }
         s
+    }
+
+    /// Best-`k` excerpts for `query`; when nothing matched and `wide` differs from it, retry with `wide`.
+    /// The retrieval is history-expanded first and widened only on a miss: the wide query must not
+    /// drag the ranking toward the history when the question itself matches the corpus.
+    pub fn retrieve_with(&self, query: &str, wide: Option<&str>, k: usize) -> String {
+        let s = self.retrieve(query, k);
+        if !s.is_empty() || wide.is_none_or(|w| w == query) {
+            return s;
+        }
+        self.retrieve(wide.unwrap(), k)
     }
 }
 
@@ -309,12 +320,26 @@ mod tests {
 
     #[test]
     fn a_turn_carries_a_bounded_amount_of_context() {
-        let huge = format!("# Kafka\n{}", "партиция ".repeat(4000)); // one line: one chunk over the budget
+        let huge = format!("# Kafka\n{}", "партиции ".repeat(4000)); // one line: one chunk over the budget, best rank
         let normal = "# Kafka\nПартиции: ключ хешуется в партицию.";
         let ix = Index::build([huge.as_str(), normal].iter().flat_map(|t| chunk("c", "f.md", t)).collect());
+        assert_eq!(ix.search("партиции", 2)[0].name, "f.md", "the huge chunk ranks first");
         let r = ix.retrieve("партиции", 4);
-        assert!(r.contains("хешуется"), "the chunk that fits goes in: {r}");
+        assert!(r.contains("хешуется"), "an over-budget chunk is skipped, the fitting one goes in: {r}");
         assert!(tokens(&r) <= TURN_TOKENS, "{:?}", tokens(&r));
+    }
+
+    #[test]
+    fn retrieve_with_retries_empty_results_with_the_wide_query() {
+        let ix = index();
+        // The question misses, the wide query (question + history) hits.
+        assert_eq!(ix.retrieve_with("xyzzy", Some("xyzzy горутина"), 1), ix.retrieve("горутина", 1));
+        // The question hits: the wide query is not used, even if it would match more.
+        assert_eq!(ix.retrieve_with("горутина", Some("горутина партиции"), 1), ix.retrieve("горутина", 1));
+        // wide identical to query: no pointless second pass.
+        assert_eq!(ix.retrieve_with("xyzzy", Some("xyzzy"), 1), "");
+        // wide None: plain retrieve.
+        assert_eq!(ix.retrieve_with("xyzzy", None, 1), "");
     }
 
     #[test]
