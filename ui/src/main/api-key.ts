@@ -3,6 +3,7 @@
 // reads them from the file: it gets them in its environment and with `reload_llm`.
 import { safeStorage } from "electron";
 import { readRaw, writeConfig } from "./config";
+import { dotted } from "../shared/dotted";
 
 interface Secret {
   /** Dotted config key of the plain value (what the settings form edits). */
@@ -18,10 +19,6 @@ const LLM: Secret = { field: "llm.apiKey", enc: "llmApiKeyEnc", env: "SUFLYOR_LL
 const SECRETS = [ANTHROPIC, LLM];
 
 
-function plain(raw: Record<string, unknown>, field: string): unknown {
-  return field.split(".").reduce<unknown>((o, k) => (o && typeof o === "object" ? (o as Record<string, unknown>)[k] : undefined), raw);
-}
-
 /** The key in use: the encrypted one, else a plain one (written by hand or by an older version). */
 function read(s: Secret): string {
   const raw = readRaw();
@@ -35,7 +32,7 @@ function read(s: Secret): string {
       return "";
     }
   }
-  const p = plain(raw, s.field);
+  const p = dotted(raw, s.field);
   return typeof p === "string" ? p : "";
 }
 
@@ -65,7 +62,7 @@ export function encryptStoredKey(): void {
   if (!safeStorage.isEncryptionAvailable()) return;
   const raw = readRaw();
   for (const s of SECRETS) {
-    const p = plain(raw, s.field);
+    const p = dotted(raw, s.field);
     if (typeof p === "string" && p) writeConfig(patchFor(s, p));
   }
 }

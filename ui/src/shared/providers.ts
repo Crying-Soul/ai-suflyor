@@ -2,7 +2,7 @@
 // the endpoints and per-provider request quirks (core/suflyor-core/src/llm/openai.rs, same ids); this
 // list is what the settings show: names, model suggestions, where to get a key.
 
-export interface Provider {
+interface Provider {
   id: string;
   label: string;
   /** Suggested [model, second model, quick model]; any other id can be typed. */
@@ -122,7 +122,11 @@ export const CLAUDE_MODELS: [string, string][] = [
   ["claude-haiku-5-5", "Haiku 5.5"],
 ];
 
-export const provider = (id: string): Provider => PROVIDERS.find((p) => p.id === id) ?? PROVIDERS[0]!;
+export const provider = (id: string): Provider =>
+  PROVIDERS.find((p) => p.id === id) ?? providerCustom();
+
+/** The unknown-id fallback, the same as the core's (`llm/openai.rs` treats unknown as custom). */
+const providerCustom = (): Provider => ({ ...PROVIDERS.find((p) => p.id === "custom")! });
 
 /** Model ids to suggest for a backend and provider. */
 export function modelChoices(backend: string, providerId: string): string[] {

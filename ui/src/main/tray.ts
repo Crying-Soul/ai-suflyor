@@ -4,7 +4,7 @@ import { app, Menu, Tray, nativeImage } from "electron";
 import { rasterize } from "../shared/mark";
 import { customIcon, customName } from "./branding";
 
-export interface TrayActions {
+interface TrayActions {
   toggleWindows(): void;
   openCalls(): void;
   openSettings(section?: string): void;

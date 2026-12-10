@@ -16,7 +16,7 @@ test("model suggestions follow the connection", () => {
   assert.ok(modelChoices("openai", "deepseek").includes("deepseek-reasoner"));
   assert.deepEqual(modelChoices("openai", "custom"), [], "nothing to suggest for an unknown server");
   assert.deepEqual(defaultModels("openai", "ollama"), provider("ollama").models);
-  assert.equal(provider("nope").id, "openai");
+  assert.equal(provider("nope").id, "custom");
 });
 
 test("connection type follows backend and provider", () => {

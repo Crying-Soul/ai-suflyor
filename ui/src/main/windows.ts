@@ -6,8 +6,9 @@ import type { ThemeId, UiMessage } from "../shared/protocol";
 import { toTheme } from "../shared/protocol";
 import { customIcon } from "./branding";
 import { markImage } from "./tray";
+import { writeAtomic } from "./json-file";
 
-export type OverlayName = "transcript" | "hints";
+type OverlayName = "transcript" | "hints";
 
 /** Every open window; null/absent when closed. */
 export const wins: {
@@ -66,7 +67,7 @@ function saveState(): void {
   clearTimeout(saveTimer);
   saveTimer = setTimeout(() => {
     try {
-      fs.writeFileSync(stateFile(), JSON.stringify(win));
+      writeAtomic(stateFile(), JSON.stringify(win));
     } catch (e) {
       console.warn(`[windows] cannot save positions: ${e}`);
     }
@@ -198,21 +199,20 @@ function raise(w: BrowserWindow): void {
   w.focus();
 }
 
-/** `section`: the Settings section to show ("guide" is the in-app guide). */
-export function openSettings(section?: string): void {
-  if (wins.settings) {
-    if (section) sendUi(wins.settings, { kind: "section", id: section });
-    raise(wins.settings);
+/** One protected utility window: no taskbar button (a full-screen share shows the taskbar) and no
+ * taskbar entry to restore from (the tray raises it); the content stays out of screen shares —
+ * settings show the API key and user context, calls show CVs, notes and transcripts. */
+function openUtility(name: "settings" | "calls" | "ready", page: string, size: { width: number; height: number; minWidth: number; minHeight: number }, title: string, section?: string): void {
+  const existing = wins[name];
+  if (existing) {
+    if (name === "settings" && section) sendUi(existing, { kind: "section", id: section });
+    raise(existing);
     return;
   }
-  wins.settings = new BrowserWindow({
-    width: 820,
-    height: 640,
-    minWidth: 640,
-    minHeight: 480,
-    title: "Настройки",
+  const w = new BrowserWindow({
+    ...size,
+    title,
     backgroundColor: paper(),
-    // No taskbar button: a full-screen share shows the taskbar. No minimize: there would be no button to restore from.
     skipTaskbar: true,
     minimizable: false,
     titleBarStyle: "hidden",
@@ -221,38 +221,19 @@ export function openSettings(section?: string): void {
     show: false,
     webPreferences: webPreferences(),
   });
-  wins.settings.once("ready-to-show", () => wins.settings?.show());
-  // Settings show the API key and the user context: keep them out of screen sharing too.
-  wins.settings.setContentProtection(true);
-  load(wins.settings, "settings", section);
-  wins.settings.on("closed", () => (wins.settings = null));
+  w.once("ready-to-show", () => w.show());
+  w.setContentProtection(true);
+  load(w, page, section);
+  w.on("closed", () => (wins[name] = null));
+}
+
+/** `section`: the Settings section to show ("guide" is the in-app guide). */
+export function openSettings(section?: string): void {
+  openUtility("settings", "settings", { width: 820, height: 640, minWidth: 640, minHeight: 480 }, "Настройки", section);
 }
 
 export function openCalls(): void {
-  if (wins.calls) {
-    raise(wins.calls);
-    return;
-  }
-  wins.calls = new BrowserWindow({
-    width: 1040,
-    height: 720,
-    minWidth: 720,
-    minHeight: 480,
-    title: "Звонки",
-    backgroundColor: paper(),
-    skipTaskbar: true,
-    minimizable: false,
-    titleBarStyle: "hidden",
-    titleBarOverlay: titleBar(),
-    icon: windowIcon(),
-    show: false,
-    webPreferences: webPreferences(),
-  });
-  wins.calls.once("ready-to-show", () => wins.calls?.show());
-  // CVs, notes and transcripts: never in a screen share.
-  wins.calls.setContentProtection(true);
-  load(wins.calls, "calls");
-  wins.calls.on("closed", () => (wins.calls = null));
+  openUtility("calls", "calls", { width: 1040, height: 720, minWidth: 720, minHeight: 480 }, "Звонки");
 }
 
 /** Hides both overlays if any is visible, otherwise shows both. */
@@ -266,28 +247,6 @@ export function toggleWindows(): void {
 }
 
 export function openReady(): void {
-  if (wins.ready) {
-    raise(wins.ready);
-    return;
-  }
-  wins.ready = new BrowserWindow({
-    width: 600,
-    height: 680,
-    minWidth: 480,
-    minHeight: 420,
-    title: "Проверка готовности",
-    backgroundColor: paper(),
-    skipTaskbar: true,
-    minimizable: false,
-    titleBarStyle: "hidden",
-    titleBarOverlay: titleBar(),
-    icon: windowIcon(),
-    show: false,
-    webPreferences: webPreferences(),
-  });
-  wins.ready.once("ready-to-show", () => wins.ready?.show());
-  wins.ready.setContentProtection(true);
-  load(wins.ready, "ready");
-  wins.ready.on("closed", () => (wins.ready = null));
+  openUtility("ready", "ready", { width: 600, height: 680, minWidth: 480, minHeight: 420 }, "Проверка готовности");
 }
 

@@ -499,7 +499,14 @@ api.onEvent((e) => {
 const searchEl = $<HTMLInputElement>("search");
 const hitsEl = $("hits");
 let searchSeq = 0;
-searchEl.addEventListener("input", async () => {
+let searchTimer: ReturnType<typeof setTimeout> | undefined;
+// Debounced: one keystroke must not re-read every call's files.
+searchEl.addEventListener("input", () => {
+  clearTimeout(searchTimer);
+  searchTimer = setTimeout(runSearch, 300);
+});
+
+async function runSearch(): Promise<void> {
   const q = searchEl.value.trim();
   const seq = ++searchSeq;
   const on = q.length >= 2;
@@ -517,7 +524,7 @@ searchEl.addEventListener("input", async () => {
         })
       : [el("li", "empty", "Ничего не нашлось")]),
   );
-});
+}
 searchEl.addEventListener("keydown", (e) => {
   if (e.key === "Escape" && searchEl.value) {
     e.stopPropagation();

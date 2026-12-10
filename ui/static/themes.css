@@ -1,5 +1,5 @@
 /* Themes: `data-theme` on <html> (set from the page URL, then live from main), or on any element to preview
- * a theme inside it (the Settings swatches). A theme sets the eleven semantic colours of tokens.css and
+ * a theme inside it (the Settings swatches). A theme sets the twelve semantic colours of tokens.css and
  * nothing else: no component rules here, so a theme cannot break a layout. Графит, the default, is in tokens.css.
  * Imported after tokens.css, so a block wins over :root at equal specificity. Contrast figures are WCAG on --bg. */
 

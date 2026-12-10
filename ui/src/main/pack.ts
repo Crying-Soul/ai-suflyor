@@ -5,7 +5,7 @@ import path from "node:path";
 import type { ModelInfo } from "../shared/protocol";
 import { fetchPart, type Job } from "./models.ts"; // .ts: node --test runs this file unbundled
 
-export interface PackSpec {
+interface PackSpec {
   info: Pick<ModelInfo, "id" | "label" | "sizeMb" | "note">;
   /** Present = installed. Relative to the pack's directory. */
   files: string[];
@@ -15,7 +15,7 @@ export interface PackSpec {
   install(dir: string, job: Job): Promise<void>;
 }
 
-export interface Pack {
+interface Pack {
   status(dir: string): ModelInfo;
   download(dir: string, progress: () => void): Promise<void>;
   cancel(): void;

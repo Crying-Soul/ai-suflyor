@@ -1,4 +1,5 @@
 import type { BrandInfo, ConfigSnapshot, ModelInfo, PackId, SaveResult, ThemeId, UpdateState } from "../shared/protocol";
+import { dotted } from "../shared/dotted";
 import { appliesLive, THEMES } from "../shared/protocol";
 import type { HotkeyAction } from "../shared/protocol";
 import { accelerator, DEFAULT_HOTKEYS, duplicates } from "../shared/hotkeys";
@@ -212,10 +213,6 @@ const readers = new Map<string, () => unknown>();
 const rows = new Map<string, { field: Field; row: HTMLElement }>();
 /** Model ids offered under the model fields for the current connection. */
 const modelList = el("datalist", { id: "model-choices" });
-
-function get(obj: Record<string, unknown>, key: string): unknown {
-  return key.split(".").reduce<unknown>((o, k) => (o && typeof o === "object" ? (o as Record<string, unknown>)[k] : undefined), obj);
-}
 
 /** A form control for one field and the reader of its value. */
 type Control = (f: Field, value: unknown, id: string, mics: string[]) => [HTMLElement, () => unknown];
@@ -643,7 +640,7 @@ function renderGuideKeys(): void {
   const keys = SECTIONS.find((s) => s.id === "hotkeys")!.fields;
   $("guide-keys").replaceChildren(
     ...keys.map((f) => {
-      const accel = String(get(snapshot.effective, f.key) ?? "");
+      const accel = String(dotted(snapshot.effective, f.key) ?? "");
       return el("tr", {}, el("td", { textContent: f.label }), el("td", { textContent: keyLabel(accel) }));
     }),
   );
@@ -669,7 +666,7 @@ function render(mics: string[]): void {
     for (const f of sec.fields) {
       const id = `f-${f.key.replace(/\./g, "-")}`;
       // The connection type is derived from backend+provider in syncLlm, never saved itself.
-      const value = f.kind === "llmtype" ? "key" : get(snapshot.effective, f.key) ?? get(snapshot.raw, f.key);
+      const value = f.kind === "llmtype" ? "key" : dotted(snapshot.effective, f.key) ?? dotted(snapshot.raw, f.key);
       const [ctl, read] = control(f, value, id, mics);
       if (f.kind !== "llmtype") {
         readers.set(f.key, read);

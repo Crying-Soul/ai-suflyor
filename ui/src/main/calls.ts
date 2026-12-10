@@ -212,10 +212,22 @@ function create(dir: string, meta: Record<string, unknown>, notes: string): stri
   return dir;
 }
 
+/** True when the transcript has any content: a first-chunk read answers it, the file only grows. */
+function transcriptNonEmpty(file: string): boolean {
+  if (!fs.existsSync(file)) return false;
+  const fd = fs.openSync(file, "r");
+  try {
+    const buf = Buffer.alloc(4096);
+    return buf.subarray(0, fs.readSync(fd, buf, 0, 4096, 0)).toString("utf8").trim().length > 0;
+  } finally {
+    fs.closeSync(fd);
+  }
+}
+
 /** A call opened for the first time (nothing recorded yet) starts now, not when it was created. */
 export function markStarted(dir: string): void {
   const metaPath = path.join(dir, "meta.json");
-  if (!fs.existsSync(metaPath) || readText(path.join(dir, "transcript.jsonl")).trim()) return;
+  if (!fs.existsSync(metaPath) || transcriptNonEmpty(path.join(dir, "transcript.jsonl"))) return;
   const meta = readJson(metaPath);
   meta.started = new Date().toISOString();
   writeAtomic(metaPath, JSON.stringify(meta, null, 2) + "\n");

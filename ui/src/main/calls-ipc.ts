@@ -8,7 +8,7 @@ import { coreArgs, readRaw, writeConfig } from "./config";
 import type { CoreProcess } from "./core";
 import { openCalls, wins } from "./windows";
 
-export interface CallsDeps {
+interface CallsDeps {
   core: CoreProcess;
   runCore(args: string[], timeout?: number): Promise<{ stdout: string; stderr: string }>;
   dataDir(): string;

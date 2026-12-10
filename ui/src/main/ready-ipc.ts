@@ -13,7 +13,7 @@ import { activeModel, cudaDir, getModel } from "./models-ipc";
 import * as readiness from "./readiness";
 import { openReady, wins } from "./windows";
 
-export interface ReadyDeps {
+interface ReadyDeps {
   core: CoreProcess;
   saveConfig(patch: Record<string, unknown>): SaveResult;
   /** Why the core is not running, if it is not. */

@@ -9,7 +9,7 @@ import { cuda } from "./cuda";
 import * as models from "./models";
 import { wins } from "./windows";
 
-export interface ModelsDeps {
+interface ModelsDeps {
   core: CoreProcess;
   saveConfig(patch: Record<string, unknown>): SaveResult;
   refreshReady(): void;
