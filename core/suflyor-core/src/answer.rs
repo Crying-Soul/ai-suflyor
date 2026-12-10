@@ -56,8 +56,9 @@ enum Msg {
 enum Auto {
     /// A confirmed final.
     Final,
-    /// Speculative decode at the first pause (speculative mode): the final unless speech resumes.
-    Early(FinalSegment),
+    /// Speculative decode at the first pause: the final unless speech resumes. `eot`: the
+    /// end-of-turn read on that audio — a confident one lets confirmed mode answer early.
+    Early { seg: FinalSegment, eot: Option<f32> },
     /// Speech came back after that pause.
     Resumed,
     /// The answerer is replaced.
@@ -167,8 +168,8 @@ impl Answerer {
     }
 
     /// Called by the STT worker for a "them" speculative decode (text at the first pause).
-    pub fn on_them_early(&self, seg: FinalSegment) {
-        let _ = self.auto.send(Auto::Early(seg));
+    pub fn on_them_early(&self, seg: FinalSegment, eot: Option<f32>) {
+        let _ = self.auto.send(Auto::Early { seg, eot });
     }
 
     /// Called when the other side's speech resumes after a pause.
@@ -489,8 +490,15 @@ async fn auto_detect(a: Answerer, shared: Arc<Shared>, mut rx: mpsc::UnboundedRe
         };
         match ev {
             Auto::Resumed => st.retract_early(&a, "speech resumed"),
-            Auto::Early(seg) if auto && mode == protocol::AnswerMode::Speculative => st.on_early(&a, &shared, seg),
-            Auto::Early(_) => {}
+            Auto::Early { seg, eot } if auto => {
+                // Speculative mode answers at every pause; confirmed mode only on a confident
+                // end-of-turn read (the answer is retracted if the final differs, like speculative).
+                let thr = a.cfg.stt.eot.threshold.clamp(0.0, 1.0);
+                if mode == protocol::AnswerMode::Speculative || (a.cfg.stt.eot.enabled && eot.is_some_and(|p| p >= thr)) {
+                    st.on_early(&a, &shared, seg);
+                }
+            }
+            Auto::Early { .. } => {}
             Auto::Final => return Some(auto),
             Auto::Stop => return None,
         }
@@ -1019,10 +1027,14 @@ mod tests {
     /// An answerer on one mock tier, as auto-detect drives it.
     fn answerer(delay: Duration) -> (Answerer, Arc<Shared>, mpsc::UnboundedReceiver<Event>) {
         let (mock, _) = MockSession::new(delay, vec!["ok"], 0);
+        let cfg = Config {
+            stt: crate::config::SttConfig { eot: crate::config::EotConfig { enabled: true, ..Default::default() }, ..Default::default() },
+            ..Config::default()
+        };
         let (full, shared, rx) = tier(mock);
         let (auto, _) = mpsc::unbounded_channel();
         let a = Answerer {
-            cfg: Arc::new(Config::default()),
+            cfg: Arc::new(cfg),
             full,
             quick: None,
             next_id: shared.ids.clone(),
@@ -1249,7 +1261,7 @@ mod tests {
     async fn confirmed_mode_answers_a_question_once_after_the_final() {
         let (tx, _task, shared, mut rx) = auto();
         shared.transcript.lock().unwrap().push(them(0, "Что такое горутина?"));
-        tx.send(Auto::Early(them(0, "Что такое горутина?"))).unwrap();
+        tx.send(Auto::Early { seg: them(0, "Что такое горутина?"), eot: None }).unwrap();
         settle().await;
         assert_eq!(drain(&mut rx).0, Vec::<String>::new(), "confirmed mode does not answer at a pause");
         tx.send(Auto::Final).unwrap();
@@ -1302,10 +1314,31 @@ mod tests {
     async fn speculative_mode_answers_at_the_pause_and_stop_ends_it() {
         let (tx, task, shared, mut rx) = auto();
         shared.status.lock().unwrap().answer_mode = protocol::AnswerMode::Speculative;
-        tx.send(Auto::Early(them(0, "Что такое горутина?"))).unwrap();
+        tx.send(Auto::Early { seg: them(0, "Что такое горутина?"), eot: None }).unwrap();
         settle().await;
         assert_eq!(drain(&mut rx).0, vec!["1 Early".to_string()]);
         tx.send(Auto::Stop).unwrap();
         tokio::time::timeout(Duration::from_secs(1), task).await.expect("auto-detect stops").unwrap();
+    }
+
+    #[tokio::test]
+    async fn confirmed_mode_answers_early_on_a_confident_end_of_turn() {
+        let (tx, _task, shared, mut rx) = auto();
+        shared.transcript.lock().unwrap().push(them(0, "Что такое горутина?"));
+        tx.send(Auto::Early { seg: them(0, "Что такое горутина?"), eot: Some(0.9) }).unwrap();
+        settle().await;
+        assert_eq!(drain(&mut rx).0, vec!["1 Early".to_string()]);
+    }
+
+    #[tokio::test]
+    async fn confirmed_mode_ignores_an_unconfident_early_and_answers_on_the_final() {
+        let (tx, _task, shared, mut rx) = auto();
+        shared.transcript.lock().unwrap().push(them(0, "Что такое горутина?"));
+        tx.send(Auto::Early { seg: them(0, "Что такое гору"), eot: Some(0.3) }).unwrap();
+        settle().await;
+        assert_eq!(drain(&mut rx).0, Vec::<String>::new());
+        tx.send(Auto::Final).unwrap();
+        settle().await;
+        assert_eq!(drain(&mut rx).0, vec!["1 Auto".to_string()]);
     }
 }

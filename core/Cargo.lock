@@ -521,6 +521,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "eot"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "ort",
+ "rustfft",
+]
+
+[[package]]
 name = "equivalent"
 version = "1.0.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2187,6 +2196,7 @@ dependencies = [
  "base64",
  "clap",
  "dirs",
+ "eot",
  "eventsource-stream",
  "flate2",
  "futures-util",

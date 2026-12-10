@@ -46,7 +46,12 @@
     "noSpeechThold": 0.6,
     "audioCtx": 0,
     "verbose": false,
-    "partialMs": 700
+    "partialMs": 700,
+    "eot": {
+      "enabled": false,
+      "model": "eot/smart-turn-v3.2-cpu.onnx",
+      "threshold": 0.8
+    }
   },
   "glossary": [
     "Go",

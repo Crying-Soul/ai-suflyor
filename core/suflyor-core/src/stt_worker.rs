@@ -140,6 +140,8 @@ struct Worker<'a> {
     /// Language whisper detected on the last full decode. With `language: auto`, partials reuse it:
     /// detection on < 1 s of audio guesses wrong (Russian speech came out as Japanese).
     lang: Option<String>,
+    /// End-of-turn model, taken out while a read runs on its own thread.
+    eot: Option<eot::Eot>,
 }
 
 impl<'a> Worker<'a> {
@@ -175,6 +177,23 @@ impl<'a> Worker<'a> {
         let load_ms = t.elapsed().as_secs_f64() * 1000.0;
         info!("whisper ready in {load_ms:.0} ms");
         let _ = shared.events.send(Event::Metrics { name: "stt_load".into(), ms: load_ms });
+        let eot = if cfg.stt.eot.enabled {
+            if !(0.0..=1.0).contains(&cfg.stt.eot.threshold) {
+                warn!("stt.eot.threshold {} outside [0, 1], clamped at use", cfg.stt.eot.threshold);
+            }
+            match eot::Eot::load(&cfg.path(&cfg.stt.eot.model)) {
+                Ok(e) => {
+                    info!("eot ready: {}", cfg.stt.eot.model);
+                    Some(e)
+                }
+                Err(e) => {
+                    warn!("eot disabled, model failed to load: {e:#}");
+                    None
+                }
+            }
+        } else {
+            None
+        };
         shared.update_status(|s| s.stt = SttState::Ready { gpu: cfg.stt.use_gpu });
         Ok(Worker {
             cfg,
@@ -187,6 +206,7 @@ impl<'a> Worker<'a> {
             finalized_upto: [0, 0],
             spec: Default::default(),
             lang: None,
+            eot,
         })
     }
 
@@ -199,14 +219,56 @@ impl<'a> Worker<'a> {
         let end_ms = job.t_ms + ms_of(job.utt.speech_end_sample - job.utt.start_sample);
         let wait_ms = job.queued.elapsed().as_secs_f64() * 1000.0;
         let (speaker, partial, speculative, speech_end) = (job.speaker, job.partial, job.speculative, job.speech_end);
+        // The end-of-turn read (~60 ms on CPU) runs while whisper decodes (~0.5 s on GPU). Only
+        // confirmed mode with auto-detect consumes the probability: speculative answers at every
+        // pause without it, and with auto off `Early` is ignored. The model stays loaded otherwise.
+        let (auto, mode) = {
+            let s = self.shared.status.lock().unwrap();
+            (s.auto, s.answer_mode)
+        };
+        let eot_run = (job.speculative && !job.partial && speaker == Speaker::Them && auto && mode == protocol::AnswerMode::Confirmed)
+            .then(|| {
+                // tolerate: a panic here must disable the read, not end the core (`panics.rs`).
+                self.eot.take().map(|mut e| {
+                    let samples = job.utt.samples.clone();
+                    std::thread::spawn(move || {
+                        crate::panics::tolerate(std::panic::AssertUnwindSafe(move || {
+                            let p = e.prob(&samples);
+                            (e, p)
+                        }))
+                    })
+                })
+            })
+            .flatten();
         let (raw, decode_ms) = self.decode_job(job, key, queue);
+        let eot_prob = match eot_run {
+            Some(h) => match h.join() {
+                Ok(Ok((e, r))) => {
+                    self.eot = Some(e);
+                    r.ok()
+                }
+                Ok(Err(_)) => {
+                    warn!("eot read failed, disabled");
+                    None
+                }
+                Err(_) => {
+                    warn!("eot read panicked, disabled");
+                    None
+                }
+            },
+            None => None,
+        };
         let text = raw.as_deref().and_then(|t| textproc::clean(t, &self.shared.glossary.read().unwrap()));
         if partial || speculative {
             if speculative {
                 self.spec[idx] = Some((key, raw, decode_ms));
             }
             if let Some(text) = text {
-                self.on_live(speaker, key.0, end_ms, text, partial, decode_ms);
+                // A speculative "them" decode feeds auto-detect (before on_live touches echo state).
+                if !partial && speaker == Speaker::Them {
+                    self.shared.answerer().on_them_early(crate::FinalSegment { speaker, t_ms: key.0, end_ms, text: text.clone() }, eot_prob);
+                }
+                self.on_live(speaker, key.0, text, partial, decode_ms);
             }
             return;
         }
@@ -247,12 +309,9 @@ impl<'a> Worker<'a> {
         (out.map(|(text, _)| text), t0.elapsed().as_secs_f64() * 1000.0)
     }
 
-    /// A partial or speculative decode: live text in the UI; a "them" speculative one also goes to auto-detect.
-    fn on_live(&mut self, speaker: Speaker, t: u64, end_ms: u64, text: String, partial: bool, decode_ms: f64) {
+    /// Live text in the UI for a partial or speculative decode.
+    fn on_live(&mut self, speaker: Speaker, t: u64, text: String, partial: bool, decode_ms: f64) {
         let shared = self.shared;
-        if !partial && speaker == Speaker::Them {
-            shared.answerer().on_them_early(crate::FinalSegment { speaker, t_ms: t, end_ms, text: text.clone() });
-        }
         // Echo partials would flash the other side's words on our row until the final drops them.
         if speaker == Speaker::Me && is_echo(shared, t, &text, live_partial(&self.last_partial[1].1, self.them_partial_at)) {
             return;

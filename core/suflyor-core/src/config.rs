@@ -70,6 +70,23 @@ impl Default for VadConfig {
     }
 }
 
+/// End-of-turn detection (smart-turn v3.2): at a pause, a model reads whether the turn is
+/// complete; a confident read answers before the final (confirmed mode) or stays silent.
+#[derive(Debug, Clone, Deserialize, Serialize)]
+#[serde(default)]
+pub struct EotConfig {
+    pub enabled: bool,
+    pub model: String,
+    /// Probability at which a pause counts as the end of the turn.
+    pub threshold: f32,
+}
+
+impl Default for EotConfig {
+    fn default() -> Self {
+        Self { enabled: false, model: "eot/smart-turn-v3.2-cpu.onnx".into(), threshold: 0.8 }
+    }
+}
+
 #[derive(Debug, Clone, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct SttConfig {
@@ -90,6 +107,8 @@ pub struct SttConfig {
     /// Live partial text: re-decode the utterance in progress every N ms of new speech (0 = off).
     pub partial_ms: u32,
     pub verbose: bool,
+    /// End-of-turn detection at a pause (see [`EotConfig`]).
+    pub eot: EotConfig,
 }
 
 impl Default for SttConfig {
@@ -108,6 +127,7 @@ impl Default for SttConfig {
             audio_ctx: 0,
             partial_ms: 700,
             verbose: false,
+            eot: EotConfig::default(),
         }
     }
 }
