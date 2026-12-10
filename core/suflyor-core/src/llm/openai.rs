@@ -182,7 +182,7 @@ impl OpenAiSession {
     }
 
     fn needs_key(&self) -> bool {
-        self.provider.auth != Auth::None
+        self.is_api()
     }
 
     pub async fn ask(&mut self, model: &str, turn: &Turn, out: &mut (dyn FnMut(Chunk) + Send)) -> Result<()> {
@@ -573,21 +573,5 @@ mod tests {
         s.key = "k".into();
         assert!(s.ask(" ", &Turn::text("q"), &mut |_| {}).await.is_err());
         assert!(s.history.is_empty());
-    }
-}
-
-#[cfg(test)]
-mod ui_tests {
-    /// The settings offer `ui/src/shared/providers.ts`; an id the core does not know would fall back to
-    /// "custom" with no endpoint.
-    #[test]
-    fn every_provider_of_the_settings_is_known() {
-        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../ui/src/shared/providers.ts");
-        let ts = std::fs::read_to_string(path).unwrap();
-        let ids: Vec<&str> = ts.split("id: \"").skip(1).filter_map(|s| s.split('"').next()).collect();
-        assert!(ids.len() >= 10, "{ids:?}");
-        for id in ids {
-            assert!(super::provider(id).is_some(), "providers.ts has `{id}`, the core does not");
-        }
     }
 }

@@ -222,9 +222,9 @@ impl<'a> Worker<'a> {
         // The end-of-turn read (~60 ms on CPU) runs while whisper decodes (~0.5 s on GPU). Only
         // confirmed mode with auto-detect consumes the probability: speculative answers at every
         // pause without it, and with auto off `Early` is ignored. The model stays loaded otherwise.
-        let (auto, mode) = {
+        let (auto, mode, translate) = {
             let s = self.shared.status.lock().unwrap();
-            (s.auto, s.answer_mode)
+            (s.auto, s.answer_mode, s.translate)
         };
         let eot_run = (job.speculative && !job.partial && speaker == Speaker::Them && auto && mode == protocol::AnswerMode::Confirmed)
             .then(|| {
@@ -240,7 +240,9 @@ impl<'a> Worker<'a> {
                 })
             })
             .flatten();
-        let (raw, decode_ms) = self.decode_job(job, key, queue);
+        // Read per job: opening a call swaps the glossary without reloading whisper.
+        let glossary = self.shared.glossary.read().unwrap().clone();
+        let (raw, decode_ms) = self.decode_job(job, key, queue, &glossary.join(", "));
         let eot_prob = match eot_run {
             Some(h) => match h.join() {
                 // A failed read (ORT error) keeps the model: only this probability is lost.
@@ -260,7 +262,7 @@ impl<'a> Worker<'a> {
             },
             None => None,
         };
-        let text = raw.as_deref().and_then(|t| textproc::clean(t, &self.shared.glossary.read().unwrap()));
+        let text = raw.as_deref().and_then(|t| textproc::clean(t, &glossary));
         if partial || speculative {
             if speculative {
                 self.spec[idx] = Some((key, raw, decode_ms));
@@ -284,12 +286,12 @@ impl<'a> Worker<'a> {
             let _ = self.shared.events.send(Event::Metrics { name: name.into(), ms });
         }
         info!("[{}] {:.1}s audio, decode {decode_ms:.0} ms, end->final {end_to_final:.0} ms: {text}", speaker.as_str(), key.1 as f32 / 16000.0);
-        self.store_final(speaker, key.0, end_ms, text);
+        self.store_final(speaker, key.0, end_ms, text, translate);
     }
 
     /// The job's raw text (None if dropped) and decode ms. A speculative decode at the first pause is
     /// reused when the confirmed end has the same audio.
-    fn decode_job(&mut self, job: Job, key: (u64, usize), queue: &SttQueue) -> (Option<String>, f64) {
+    fn decode_job(&mut self, job: Job, key: (u64, usize), queue: &SttQueue, glossary: &str) -> (Option<String>, f64) {
         let idx = job.speaker.idx();
         let cached = if job.partial { None } else { self.spec[idx].take().filter(|(k, ..)| !job.speculative && *k == key) };
         if let Some((_, text, ms)) = cached {
@@ -297,9 +299,7 @@ impl<'a> Worker<'a> {
             return (text, ms);
         }
         let t0 = Instant::now();
-        // Read per job: opening a call swaps the glossary without reloading whisper.
-        let glossary = self.shared.glossary.read().unwrap().join(", ");
-        let mut opts = DecodeOptions { initial_prompt: whisper_prompt(&glossary, &self.last_text[idx]), ..self.base.clone() };
+        let mut opts = DecodeOptions { initial_prompt: whisper_prompt(glossary, &self.last_text[idx]), ..self.base.clone() };
         if job.partial && opts.language.is_none() {
             opts.language.clone_from(&self.lang);
         }
@@ -348,14 +348,14 @@ impl<'a> Worker<'a> {
     }
 
     /// Saves a final to the transcript and the call, and passes "them" speech on.
-    fn store_final(&mut self, speaker: Speaker, t: u64, end_ms: u64, text: String) {
+    fn store_final(&mut self, speaker: Speaker, t: u64, end_ms: u64, text: String, translate: bool) {
         let shared = self.shared;
         let seg = crate::FinalSegment { speaker, t_ms: t, end_ms, text: text.clone() };
         crate::call::save_final(shared, &seg);
         shared.transcript.lock().unwrap().push(seg);
         // The translator skips speech already in the user's language (the detected language, or the configured one).
         if speaker == Speaker::Them
-            && shared.status.lock().unwrap().translate
+            && translate
             && let Some(tr) = shared.translator()
         {
             tr.push(t, text.clone(), self.lang.as_deref().or(self.base.language.as_deref()));
@@ -377,7 +377,8 @@ fn live_partial(text: &str, at: Option<Instant>) -> &str {
 
 /// True when "me" text at `t` repeats "them" speech of the last 20 s (or their live partial).
 fn is_echo(shared: &Shared, t: u64, text: &str, them_partial: &str) -> bool {
-    if !them_partial.is_empty() && textproc::is_echo(text, them_partial) {
+    // An empty `them_partial` (the common case) makes is_echo false by construction.
+    if textproc::is_echo(text, them_partial) {
         return true;
     }
     let transcript = shared.transcript.lock().unwrap();

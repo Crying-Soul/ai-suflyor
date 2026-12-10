@@ -102,12 +102,6 @@ pub struct Transcription {
     pub language: String,
 }
 
-impl Transcription {
-    pub fn text(&self) -> String {
-        self.segments.iter().map(|s| s.text.trim()).filter(|s| !s.is_empty()).collect::<Vec<_>>().join(" ")
-    }
-}
-
 /// Loaded model. Shared by all decoding states (one state per concurrent stream).
 pub struct Whisper {
     ctx: *mut c_void,

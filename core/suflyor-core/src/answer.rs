@@ -828,7 +828,7 @@ impl TierActor {
             }
         };
         let image = (screen == llm::Screen::Attached).then(|| req.shot.as_ref().map(|s| Arc::new(s.image.clone()))).flatten();
-        let turn = llm::Turn { text: earlier + &llm::turn_text(&req.segs[self.sent.min(req.segs.len())..], &req.question, screen, &req.context), image };
+        let turn = llm::Turn { text: earlier + &llm::turn_text(&req.segs[self.sent..], &req.question, screen, &req.context), image };
         // A cancelled turn resends its segments: an early one may hold a text the final changed.
         let sent_before = self.sent;
         self.sent = req.segs.len();

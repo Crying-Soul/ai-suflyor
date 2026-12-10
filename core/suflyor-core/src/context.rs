@@ -178,23 +178,36 @@ impl Assembled {
         tokens(&self.text)
     }
 
-    /// Adds `<tag attrs>body</tag>`, cut to the per-document and the total budget.
-    fn push(&mut self, name: String, tag: &str, attrs: &str, body: &str) {
+    /// Cuts `body` to the per-document budget of what is left of the total; None when it does not
+    /// fit at all. `notes`: the budget is counted against `body` (the notes standing in for files).
+    fn fit(&mut self, name: &str, notes: bool, body: &str) -> Option<(String, bool)> {
         let body = body.trim();
         if body.is_empty() {
-            return;
+            return None;
         }
-        let left = TOTAL_TOKENS.saturating_sub(self.tokens());
+        let left = TOTAL_TOKENS.saturating_sub(if notes { tokens(&self.body) } else { self.tokens() });
         let cap = DOC_TOKENS.min(left);
         if cap < 200 {
-            self.warnings.push(format!("{name}: не поместилось, контекст уже {TOTAL_TOKENS} токенов"));
-            self.parts.push(Part { name, tokens: 0, truncated: true });
-            return;
+            self.warnings.push(if notes {
+                format!("{name}: заметки не поместились, бюджет {TOTAL_TOKENS} токенов исчерпан")
+            } else {
+                format!("{name}: не поместилось, контекст уже {TOTAL_TOKENS} токенов")
+            });
+            return None;
         }
         let (body, truncated) = cut(body, cap);
         if truncated {
-            self.warnings.push(format!("{name}: обрезано до ~{cap} токенов"));
+            self.warnings.push(format!("{name}: {}обрезано до ~{cap} токенов", if notes { "заметки " } else { "" }));
         }
+        Some((body, truncated))
+    }
+
+    /// Adds `<tag attrs>body</tag>`, cut to the per-document and the total budget.
+    fn push(&mut self, name: String, tag: &str, attrs: &str, body: &str) {
+        let Some((body, truncated)) = self.fit(&name, false, body) else {
+            self.parts.push(Part { name, tokens: 0, truncated: true });
+            return;
+        };
         let open = if attrs.is_empty() { format!("<{tag}>") } else { format!("<{tag} {attrs}>") };
         self.text.push_str(&format!("{open}\n{body}\n</{tag}>\n\n"));
         self.parts.push(Part { name, tokens: tokens(&body), truncated });
@@ -203,20 +216,7 @@ impl Assembled {
     /// Appends a notes block to `body` (the system context when a brief stands in for the files).
     /// The same budgets as the files: on this path the notes replace them in the system prompt.
     fn push_body(&mut self, tag: &str, attrs: &str, body: &str) {
-        let body = body.trim();
-        if body.is_empty() {
-            return;
-        }
-        let left = TOTAL_TOKENS.saturating_sub(tokens(&self.body));
-        let cap = DOC_TOKENS.min(left);
-        if cap < 200 {
-            self.warnings.push(format!("{tag}: заметки не поместились, бюджет {TOTAL_TOKENS} токенов исчерпан"));
-            return;
-        }
-        let (body, truncated) = cut(body, cap);
-        if truncated {
-            self.warnings.push(format!("{tag}: заметки обрезаны до ~{cap} токенов"));
-        }
+        let Some((body, _)) = self.fit(tag, true, body) else { return };
         let open = if attrs.is_empty() { format!("<{tag}>") } else { format!("<{tag} {attrs}>") };
         self.body.push_str(&format!("{open}\n{body}\n</{tag}>\n\n"));
     }
@@ -267,11 +267,10 @@ pub fn folder_of(call: &Path) -> Option<&Path> {
 fn previous_summaries(call: &Path) -> Vec<(String, String)> {
     let Some(calls) = call.parent() else { return Vec::new() };
     let me = call.file_name().unwrap_or_default();
-    let mut dirs: Vec<PathBuf> = std::fs::read_dir(calls)
-        .map_or_else(|_| Default::default(), |rd| rd.flatten().map(|e| e.path()).filter(|p| p.is_dir() && p.file_name().is_some_and(|n| n < me)).collect());
-    dirs.sort();
+    let dirs = crate::call::sorted_subdirs(calls);
     dirs.iter()
         .rev()
+        .filter(|d| d.file_name().is_some_and(|n| n < me))
         .filter_map(|d| {
             let s = std::fs::read_to_string(d.join("summary.md")).ok()?;
             Some((Node::load(d).title(), s))
@@ -327,7 +326,7 @@ fn merge_glossary(lists: &[Vec<String>]) -> Vec<String> {
     let mut out: Vec<String> = Vec::new();
     let mut len = 0;
     for term in lists.iter().flatten().map(|t| t.trim()).filter(|t| !t.is_empty()) {
-        if out.iter().any(|o| o.eq_ignore_ascii_case(term) || o.to_lowercase() == term.to_lowercase()) {
+        if out.iter().any(|o| o.to_lowercase() == term.to_lowercase()) {
             continue;
         }
         let chars = term.chars().count() + 2;

@@ -186,15 +186,15 @@ impl Segmenter {
             && early < ms_to_windows(self.cfg.min_silence_ms)
             && self.speech_windows >= ms_to_windows(self.cfg.min_speech_ms)
         {
-            out.push(VadEvent::Pause(self.snapshot(false)));
+            out.push(VadEvent::Pause(self.snapshot()));
             self.paused = true;
         }
         if self.silence_windows >= ms_to_windows(self.cfg.min_silence_ms) {
-            self.finish(false, out);
+            self.finish(out);
         } else if self.cur.len() >= self.cfg.max_utterance_ms as usize * 16 {
             if self.silence_windows > 0 {
                 // Already trailing off: end normally instead of cutting.
-                self.finish(false, out);
+                self.finish(out);
             } else {
                 self.split_forced(out);
             }
@@ -204,7 +204,7 @@ impl Segmenter {
     /// Ends the utterance in progress (capture stopped or failed): it is emitted as if silence followed.
     pub fn flush(&mut self, out: &mut Vec<VadEvent>) {
         if self.in_speech {
-            self.finish(false, out);
+            self.finish(out);
         }
     }
 
@@ -212,17 +212,17 @@ impl Segmenter {
         (self.last_speech_len + self.cfg.post_pad_ms as usize * 16).min(self.cur.len())
     }
 
-    fn snapshot(&self, forced: bool) -> Utterance {
+    fn snapshot(&self) -> Utterance {
         Utterance {
             start_sample: self.cur_start,
             speech_end_sample: self.cur_start + self.last_speech_len as u64,
             samples: self.cur[..self.keep_len()].to_vec(),
-            forced,
+            forced: false,
         }
     }
 
-    fn finish(&mut self, forced: bool, out: &mut Vec<VadEvent>) {
-        let keep = if forced { self.cur.len() } else { self.keep_len() };
+    fn finish(&mut self, out: &mut Vec<VadEvent>) {
+        let keep = self.keep_len();
         let enough = self.speech_windows >= ms_to_windows(self.cfg.min_speech_ms);
         let mut samples = std::mem::take(&mut self.cur);
         samples.truncate(keep);
@@ -231,7 +231,7 @@ impl Segmenter {
                 start_sample: self.cur_start,
                 speech_end_sample: self.cur_start + self.last_speech_len as u64,
                 samples,
-                forced,
+                forced: false,
             }));
         } else {
             out.push(VadEvent::Discarded { start_sample: self.cur_start });

@@ -195,13 +195,7 @@ fn parse_judge(s: &str) -> Result<Judge> {
 
 /// The one call in `dir/folders/*/calls/*` (the first by name).
 fn find_call(dir: &Path) -> Option<PathBuf> {
-    let sub = |d: &Path| -> Vec<PathBuf> {
-        let mut v: Vec<PathBuf> =
-            std::fs::read_dir(d).map_or_else(|_| Default::default(), |rd| rd.flatten().map(|e| e.path()).filter(|p| p.is_dir()).collect());
-        v.sort();
-        v
-    };
-    sub(&dir.join("folders")).iter().flat_map(|f| sub(&f.join("calls"))).next()
+    crate::call::sorted_subdirs(&dir.join("folders")).iter().flat_map(|f| crate::call::sorted_subdirs(&f.join("calls"))).next()
 }
 
 /// The transcript of a case: its lines, then the question from the other side.
