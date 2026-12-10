@@ -4,7 +4,6 @@
 //! Slaney norm), log10, clamp to max-8, scale to [0, 2].
 
 use rustfft::{Fft, FftPlanner};
-use std::sync::Arc;
 
 pub const SAMPLE_RATE: usize = 16_000;
 pub const N_FFT: usize = 400;
@@ -59,6 +58,13 @@ fn filterbank_lazy() -> &'static Vec<f64> {
     FB.get_or_init(mel_filterbank)
 }
 
+/// The 400-point forward plan, built once (rustfft planning is the slow part).
+fn fft_lazy() -> std::sync::Arc<dyn Fft<f64>> {
+    use std::sync::OnceLock;
+    static FFT: OnceLock<std::sync::Arc<dyn Fft<f64>>> = OnceLock::new();
+    FFT.get_or_init(|| FftPlanner::<f64>::new().plan_fft_forward(N_FFT)).clone()
+}
+
 /// Pads/truncates to the last 8 s (smart-turn: `truncate_audio_to_last_n_seconds`).
 fn window(samples: &[f32]) -> Vec<f32> {
     if samples.len() > WINDOW {
@@ -88,8 +94,7 @@ pub fn features(audio: &[f32]) -> Vec<f32> {
         };
         *s = norm[src];
     }
-    let mut planner = FftPlanner::<f64>::new();
-    let fft: Arc<dyn Fft<f64>> = planner.plan_fft_forward(N_FFT);
+    let fft = fft_lazy();
     let mut frame = vec![rustfft::num_complex::Complex::new(0.0, 0.0); N_FFT];
     let hann: Vec<f64> = (0..N_FFT).map(|i| 0.5 * (1.0 - (std::f64::consts::TAU * i as f64 / N_FFT as f64).cos())).collect();
     let fb = filterbank_lazy();

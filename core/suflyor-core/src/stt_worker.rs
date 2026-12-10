@@ -243,16 +243,18 @@ impl<'a> Worker<'a> {
         let (raw, decode_ms) = self.decode_job(job, key, queue);
         let eot_prob = match eot_run {
             Some(h) => match h.join() {
+                // A failed read (ORT error) keeps the model: only this probability is lost.
                 Ok(Ok((e, r))) => {
                     self.eot = Some(e);
                     r.ok()
                 }
+                // A panic unwound through tolerate, taking the model with it: no reads until restart.
                 Ok(Err(_)) => {
-                    warn!("eot read failed, disabled");
+                    warn!("eot read panicked, disabled");
                     None
                 }
                 Err(_) => {
-                    warn!("eot read panicked, disabled");
+                    warn!("eot thread died, disabled");
                     None
                 }
             },
