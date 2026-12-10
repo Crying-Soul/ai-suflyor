@@ -334,6 +334,7 @@ fn main() -> Result<()> {
 
 async fn run(mut cfg: Config, config_path: Option<PathBuf>) -> Result<()> {
     panics::exit_on_panic();
+    llm::claude_code::sweep_temp_dirs();
     screen::dpi_aware();
     let (tx, mut rx) = mpsc::unbounded_channel::<Event>();
     let record_dir = cfg.debug.record_wav.then(|| {
@@ -348,8 +349,10 @@ async fn run(mut cfg: Config, config_path: Option<PathBuf>) -> Result<()> {
     let writer = tokio::spawn(async move {
         let mut out = tokio::io::stdout();
         while let Some(ev) = rx.recv().await {
+            // Off the loop: a slow disk (a synced Documents) must not stall answer deltas.
             if let (Event::Metrics { name, ms }, Some(sh)) = (&ev, calls.upgrade()) {
-                call::save_metric(&sh, name, *ms);
+                let (name, ms) = (name.clone(), *ms);
+                tokio::task::spawn_blocking(move || call::save_metric(&sh, &name, ms));
             }
             let mut line = match serde_json::to_vec(&ev) {
                 Ok(l) => l,

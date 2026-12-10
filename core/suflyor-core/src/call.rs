@@ -93,7 +93,9 @@ pub fn read_transcript(dir: &Path) -> Vec<FinalSegment> {
 }
 
 pub fn save_final(shared: &Shared, seg: &FinalSegment) {
-    if let Some(dir) = shared.call.lock().unwrap().as_ref() {
+    // The call path is cloned under the lock: no lock is held over disk I/O.
+    let dir = shared.call.lock().unwrap().clone();
+    if let Some(dir) = dir {
         append(&dir.join(TRANSCRIPT), seg);
     }
 }
@@ -140,7 +142,8 @@ pub fn save_shot(shared: &Shared, turn: u64, image: &[u8]) -> Option<String> {
 }
 
 pub fn save_answer(shared: &Shared, mut rec: AnswerRecord) {
-    if let Some(dir) = shared.call.lock().unwrap().as_ref() {
+    let dir = shared.call.lock().unwrap().clone();
+    if let Some(dir) = dir {
         rec.id = format!("{}-{}-{}", crate::now_ms(), rec.turn, rec.tier.as_str());
         shared.answer_ids.lock().unwrap().entry(rec.turn).or_default().push(rec.id.clone());
         append(&dir.join(ANSWERS), &rec);
@@ -171,8 +174,7 @@ pub fn read_answers(dir: &Path) -> Vec<AnswerRecord> {
 
 /// Saves the rating of live turn `turn` for its answers in the open call.
 pub fn set_feedback(shared: &Shared, turn: u64, value: Option<i8>) {
-    let call = shared.call.lock().unwrap();
-    let Some(dir) = call.as_ref() else { return };
+    let Some(dir) = shared.call.lock().unwrap().clone() else { return };
     let Some(ids) = shared.answer_ids.lock().unwrap().get(&turn).cloned() else {
         warn!("feedback: no saved answer of turn {turn}");
         return;
@@ -288,13 +290,15 @@ pub fn open(cfg: &Config, shared: &Arc<Shared>, dir: &Path) -> Result<()> {
     if !dir.is_dir() {
         bail!("no call directory {}", dir.display());
     }
+    let was_open = shared.call.lock().unwrap().is_some();
     // Another call still open: it ends here, with its summary, as if «Завершить звонок» was pressed.
-    let prev = shared.call.lock().unwrap().clone().filter(|p| *p != dir);
+    // Taken out of the lock first: the STT worker must stop appending to its transcript before the
+    // summary reads it.
+    let prev = shared.call.lock().unwrap().take().filter(|p| *p != dir);
     if let Some(prev) = prev {
         info!("call {} replaced: writing its summary", prev.display());
         summarize(cfg, shared, prev);
     }
-    let was_open = shared.call.lock().unwrap().is_some();
     let unsaved = if was_open { Vec::new() } else { shared.transcript.lock().unwrap().clone() };
     let segs = adopt(dir, unsaved);
     let answers = read_answers(dir);
@@ -402,10 +406,16 @@ pub fn pending_summaries(cfg: &Config) -> Vec<PathBuf> {
     call_dirs(cfg).into_iter().filter(|c| c.join(SUMMARY_PENDING).exists()).collect()
 }
 
+/// Subdirectories of `d`, sorted by name.
+pub fn sorted_subdirs(d: &Path) -> Vec<PathBuf> {
+    let mut dirs: Vec<PathBuf> = std::fs::read_dir(d).map_or_else(|_| Default::default(), |rd| rd.flatten().map(|e| e.path()).filter(|p| p.is_dir()).collect());
+    dirs.sort();
+    dirs
+}
+
 /// Every call directory: `<dataDir>/folders/<folder>/calls/<call>`.
 pub fn call_dirs(cfg: &Config) -> Vec<PathBuf> {
-    let subdirs = |d: PathBuf| std::fs::read_dir(d).into_iter().flatten().flatten().map(|e| e.path()).filter(|p| p.is_dir()).collect::<Vec<_>>();
-    subdirs(cfg.path(&cfg.data_dir).join("folders")).into_iter().flat_map(|f| subdirs(f.join("calls"))).collect()
+    sorted_subdirs(&cfg.path(&cfg.data_dir).join("folders")).into_iter().flat_map(|f| sorted_subdirs(&f.join("calls"))).collect()
 }
 
 #[cfg(test)]

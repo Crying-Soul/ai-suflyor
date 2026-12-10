@@ -87,6 +87,17 @@ pub struct CodeSession {
     next_request: u64,
 }
 
+/// Removes temp dirs of sessions a crashed core left behind: `Drop` cleanup does not run on
+/// the exit-101 panic path, so a `%TEMP%/suflyor-core-claude-*` survives it.
+pub fn sweep_temp_dirs() {
+    let Ok(entries) = std::fs::read_dir(std::env::temp_dir()) else { return };
+    for e in entries.flatten() {
+        if e.file_name().to_string_lossy().starts_with("suflyor-core-claude-") {
+            let _ = std::fs::remove_dir_all(e.path());
+        }
+    }
+}
+
 impl CodeSession {
     pub fn new(command: Vec<String>, system: String, effort: String, tier: &str) -> CodeSession {
         // One directory per session: two sessions of one tier (notes and call summary) or two cores
