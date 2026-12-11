@@ -210,14 +210,18 @@ impl<'a> Worker<'a> {
         let eot_run = (job.speculative && !job.partial && speaker == Speaker::Them && auto && mode == protocol::AnswerMode::Confirmed)
             .then(|| {
                 // tolerate: a panic here must disable the read, not end the core (`panics.rs`).
+                // The result goes through a channel: a wedged ORT read must not join() forever.
                 self.eot.take().map(|mut e| {
                     let samples = job.utt.samples.clone();
+                    let (tx, rx) = std::sync::mpsc::channel();
                     std::thread::spawn(move || {
-                        crate::panics::tolerate(std::panic::AssertUnwindSafe(move || {
+                        let r = crate::panics::tolerate(std::panic::AssertUnwindSafe(move || {
                             let p = e.prob(&samples);
                             (e, p)
-                        }))
-                    })
+                        }));
+                        let _ = tx.send(r);
+                    });
+                    rx
                 })
             })
             .flatten();
@@ -225,7 +229,7 @@ impl<'a> Worker<'a> {
         let glossary = self.shared.glossary.read().unwrap().clone();
         let (raw, decode_ms) = self.decode_job(job, key, queue, &glossary.join(", "));
         let eot_prob = match eot_run {
-            Some(h) => match h.join() {
+            Some(rx) => match rx.recv_timeout(std::time::Duration::from_secs(2)) {
                 // A failed read (ORT error) keeps the model: only this probability is lost.
                 Ok(Ok((e, r))) => {
                     self.eot = Some(e);
@@ -236,8 +240,9 @@ impl<'a> Worker<'a> {
                     warn!("eot read panicked, disabled");
                     None
                 }
+                // A wedged read takes the model with it: no reads until restart.
                 Err(_) => {
-                    warn!("eot thread died, disabled");
+                    warn!("eot read timed out, disabled");
                     None
                 }
             },

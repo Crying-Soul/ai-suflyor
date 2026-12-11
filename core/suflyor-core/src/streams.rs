@@ -134,7 +134,8 @@ fn supervise(speaker: &Speaker, source: &Source, shared: &Arc<Shared>, queue: &A
         let failure = drain(&ctx, capture, silero, writer.as_mut());
         if !stop.load(Ordering::Relaxed) {
             if let Some(e) = &failure {
-                let _ = shared.events.send(Event::Error { message: format!("{}: {e}", speaker.as_str()), kind: None });
+                let who = if *speaker == Speaker::Me { "микрофон" } else { "звук системы" };
+                let _ = shared.events.send(Event::Error { message: format!("{who}: {e}, перезапускаю захват"), kind: None });
             }
             let error = failure.map_or_else(|| "capture stopped, restarting".into(), |e| format!("{e}, restarting"));
             set_capture_status(shared, *speaker, CaptureStatus { state: CaptureState::Error, source: format!("{source:?}"), error: Some(error) });

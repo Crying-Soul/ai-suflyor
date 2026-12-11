@@ -362,20 +362,28 @@ impl Answerer {
 /// One turn of a fresh session (notes, brief, summary, eval): its text, trimmed. `usage` gets the
 /// turn's `usage` event.
 pub async fn one_shot(cfg: &Config, tier: Tier, system: String, model: &str, text: String, usage: &mut (dyn FnMut(Event) + Send)) -> anyhow::Result<String> {
-    let mut s = session(cfg, tier, system);
-    s.prepare(model)?;
-    let api = s.is_api();
-    let mut out = String::new();
-    s.ask(model, &llm::Turn { text, image: None }, &mut |c| match c {
-        Chunk::Text(t) => out.push_str(&t),
-        c => {
-            if let Some(e) = llm::usage_event(tier, model, api, &c) {
-                usage(e);
+    // A hung backend must not wedge the notes compaction or a call summary forever.
+    const TIMEOUT: std::time::Duration = std::time::Duration::from_secs(600);
+    let work = async {
+        let mut s = session(cfg, tier, system);
+        s.prepare(model)?;
+        let api = s.is_api();
+        let mut out = String::new();
+        s.ask(model, &llm::Turn { text, image: None }, &mut |c| match c {
+            Chunk::Text(t) => out.push_str(&t),
+            c => {
+                if let Some(e) = llm::usage_event(tier, model, api, &c) {
+                    usage(e);
+                }
             }
-        }
-    })
-    .await?;
-    Ok(out.trim().to_string())
+        })
+        .await?;
+        Ok::<_, anyhow::Error>(out.trim().to_string())
+    };
+    match tokio::time::timeout(TIMEOUT, work).await {
+        Ok(r) => r,
+        Err(_) => anyhow::bail!("the model did not answer in {} s", TIMEOUT.as_secs()),
+    }
 }
 
 /// The brief of `context` with the full model. Also run outside a call by `brief` («Подготовить» in «Звонки»).

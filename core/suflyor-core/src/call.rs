@@ -293,8 +293,14 @@ pub fn open(cfg: &Config, shared: &Arc<Shared>, dir: &Path) -> Result<()> {
     let was_open = shared.call.lock().unwrap().is_some();
     // Another call still open: it ends here, with its summary, as if «Завершить звонок» was pressed.
     // Taken out of the lock first: the STT worker must stop appending to its transcript before the
-    // summary reads it.
-    let prev = shared.call.lock().unwrap().take().filter(|p| *p != dir);
+    // summary reads it. The new dir goes in at once: a final landing in the setup below must not
+    // find no call at all and be lost.
+    let prev = {
+        let mut l = shared.call.lock().unwrap();
+        let p = l.take().filter(|p| *p != dir);
+        *l = Some(dir.to_path_buf());
+        p
+    };
     if let Some(prev) = prev {
         info!("call {} replaced: writing its summary", prev.display());
         summarize(cfg, shared, prev);
@@ -303,7 +309,6 @@ pub fn open(cfg: &Config, shared: &Arc<Shared>, dir: &Path) -> Result<()> {
     let segs = adopt(dir, unsaved);
     let answers = read_answers(dir);
     let _ = std::fs::remove_file(dir.join(SUMMARY_PENDING)); // it is open again: it ends the normal way
-    *shared.call.lock().unwrap() = Some(dir.to_path_buf());
     shared.answer_ids.lock().unwrap().clear();
     shared.transcript.lock().unwrap().clone_from(&segs);
     Answerer::forget_notes(shared);
@@ -373,6 +378,11 @@ pub fn summarize(cfg: &Config, shared: &Arc<Shared>, dir: PathBuf) {
     let segs: Vec<FinalSegment> = read_jsonl(&dir.join(TRANSCRIPT));
     let hints = read_answers(&dir);
     let (shared, answerer) = (shared.clone(), shared.answerer());
+    // Until the task finishes, the marker has the next start redo the summary: the app can quit
+    // while it runs, and a spawned task does not survive that.
+    if !segs.is_empty() {
+        let _ = std::fs::write(dir.join(SUMMARY_PENDING), "");
+    }
     tokio::spawn(async move {
         let r = if segs.is_empty() {
             Err(anyhow::anyhow!("транскрипт пуст"))

@@ -91,8 +91,16 @@ pub struct CodeSession {
 /// the exit-101 panic path, so a `%TEMP%/suflyor-core-claude-*` survives it.
 pub fn sweep_temp_dirs() {
     let Ok(entries) = std::fs::read_dir(std::env::temp_dir()) else { return };
+    // The pid is in the name: a second core running next to this one keeps its live session dirs.
+    let pid = std::process::id().to_string();
     for e in entries.flatten() {
-        if e.file_name().to_string_lossy().starts_with("suflyor-core-claude-") {
+        let name = e.file_name().to_string_lossy().into_owned();
+        if !name.starts_with("suflyor-core-claude-") {
+            continue;
+        }
+        let mine = name.rsplit('-').nth(1) == Some(pid.as_str());
+        let stale = e.metadata().and_then(|m| m.modified()).is_ok_and(|t| t.elapsed().map_or(true, |d| d.as_secs() > 24 * 3600));
+        if mine || stale {
             let _ = std::fs::remove_dir_all(e.path());
         }
     }
