@@ -45,6 +45,7 @@ pub const PROVIDERS: &[Provider] = &[
     Provider { id: "qwen", base_url: "https://dashscope-intl.aliyuncs.com/compatible-mode/v1", auth: Auth::Bearer, vision: true },
     Provider { id: "kimi", base_url: "https://api.moonshot.ai/v1", auth: Auth::Bearer, vision: true },
     Provider { id: "glm", base_url: "https://api.z.ai/api/paas/v4", auth: Auth::Bearer, vision: true },
+    Provider { id: "glm-coding", base_url: "https://api.z.ai/api/coding/paas/v4", auth: Auth::Bearer, vision: true },
     Provider { id: "gemini", base_url: "https://generativelanguage.googleapis.com/v1beta/openai", auth: Auth::Bearer, vision: true },
     Provider { id: "yandex", base_url: "https://llm.api.cloud.yandex.net/v1", auth: Auth::Bearer, vision: false },
     // shortcut: images would need GigaChat's file upload; screenshots go as text only until someone asks.
@@ -239,7 +240,9 @@ fn extras(provider: &str, model: &str, effort: &str) -> Option<Value> {
         // Normalised across its models; price of the turn in the usage chunk.
         "openrouter" => Some(json!({"reasoning": {"effort": effort}, "usage": {"include": true}})),
         "qwen" => Some(json!({"enable_thinking": false})),
-        "glm" => Some(json!({"thinking": {"type": "disabled"}})),
+        // The Coding Plan endpoint serves the same models: without this, glm-5.3 spends the whole
+        // budget thinking and the turn dies on "spent the whole token limit thinking".
+        "glm" | "glm-coding" => Some(json!({"thinking": {"type": "disabled"}})),
         "gemini" => Some(json!({"reasoning_effort": effort})),
         _ => None,
     }
@@ -479,6 +482,7 @@ mod tests {
         assert_eq!((b["max_tokens"].as_u64(), b["enable_thinking"].as_bool()), (Some(100), Some(false)));
         assert!(s("gigachat").body("GigaChat-2-Max").get("stream_options").is_none());
         assert_eq!(s("glm").body("glm-4.6")["thinking"]["type"], "disabled");
+        assert_eq!(s("glm-coding").body("glm-5.3")["thinking"]["type"], "disabled");
         assert_eq!(s("ollama").url, "http://localhost:11434/v1/chat/completions");
         assert_eq!(
             OpenAiSession::new("custom", "https://x.test/v1/", String::new(), String::new(), String::new(), 1).url,
