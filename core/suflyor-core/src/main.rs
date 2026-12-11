@@ -194,6 +194,14 @@ enum Cmd {
         #[arg(long)]
         judge: bool,
     },
+    /// Wav files (16 kHz mono) through the real STT path; one JSON line per file on stdout.
+    Transcribe {
+        #[arg(required = true)]
+        wavs: Vec<PathBuf>,
+        /// Skip text cleanup (disfluencies, hallucination filter, glossary).
+        #[arg(long)]
+        raw: bool,
+    },
     /// Screenshot as the answer would get it (the foreground window).
     Snap {
         out: PathBuf,
@@ -258,6 +266,22 @@ fn main() -> Result<()> {
     init_tracing(None);
     let cfg = || Config::load(args.config.as_deref()).map(|(c, _)| c);
     match cmd {
+        Cmd::Transcribe { wavs, raw } => {
+            let mut cfg = cfg()?;
+            let (mut state, base) = stt_worker::load_transcriber(&cfg)?;
+            let glossary = std::mem::take(&mut cfg.glossary);
+            for w in &wavs {
+                let line = panics::tolerate(std::panic::AssertUnwindSafe(|| stt_worker::transcribe_wav(&mut state, w, &base, &glossary, raw)));
+                let line = line.unwrap_or_else(|_| stt_worker::TranscribeLine {
+                    file: w.display().to_string(),
+                    text: None,
+                    lang: None,
+                    ms: 0.0,
+                    error: Some("whisper panicked".into()),
+                });
+                println!("{}", serde_json::to_string(&line)?);
+            }
+        }
         Cmd::Snap { out, monitor, rect } => {
             screen::dpi_aware();
             let t = std::time::Instant::now();

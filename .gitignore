@@ -34,3 +34,8 @@ docs/
 
 # Design mockups (local)
 design/
+# STT eval data (datasets, wavs, results)
+eval-data/
+__pycache__/
+# Stray stderr redirect from a manual core run
+stderr.log

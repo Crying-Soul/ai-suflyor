@@ -2,6 +2,7 @@
 //! speaker) and turns utterances into final transcript segments.
 
 use std::collections::VecDeque;
+use std::path::Path;
 use std::sync::atomic::{AtomicI32, Ordering};
 use std::sync::{Arc, Condvar, Mutex};
 use std::thread::JoinHandle;
@@ -148,28 +149,8 @@ impl<'a> Worker<'a> {
     fn load(cfg: &'a Config, shared: &'a Shared) -> anyhow::Result<Self> {
         shared.update_status(|s| s.stt = SttState::Loading);
         let t = Instant::now();
-        let dll = cfg.path(&cfg.stt.dll);
-        let model = Whisper::load(
-            &dll,
-            &cfg.path(&cfg.stt.model),
-            &ModelOptions {
-                cuda_dll: cuda_dll(cfg, &dll),
-                use_gpu: cfg.stt.use_gpu,
-                gpu_device: cfg.stt.gpu_device,
-                flash_attn: cfg.stt.flash_attn,
-                verbose: cfg.stt.verbose,
-            },
-        )?;
+        let (model, base) = load_model(cfg)?;
         let mut states: [State; 2] = [model.new_state()?, model.new_state()?];
-        let base = DecodeOptions {
-            language: Some(cfg.language.clone()).filter(|l| !l.is_empty() && l != "auto"),
-            threads: cfg.stt.threads,
-            beam_size: cfg.stt.beam_size,
-            temperature_inc: cfg.stt.temperature_inc,
-            no_speech_thold: cfg.stt.no_speech_thold,
-            audio_ctx: cfg.stt.audio_ctx,
-            ..Default::default()
-        };
         // Warm-up: first decode initializes CUDA kernels (~100+ ms extra).
         for st in &mut states {
             st.transcribe(&vec![0.0; 16_000], &base, None)?;
@@ -442,6 +423,86 @@ fn decode(
             None
         }
     }
+}
+
+/// The whisper model and the worker's base decode options, shared by the worker and `transcribe`.
+fn load_model(cfg: &Config) -> anyhow::Result<(Arc<Whisper>, DecodeOptions)> {
+    let dll = cfg.path(&cfg.stt.dll);
+    let model = Whisper::load(
+        &dll,
+        &cfg.path(&cfg.stt.model),
+        &ModelOptions {
+            cuda_dll: cuda_dll(cfg, &dll),
+            use_gpu: cfg.stt.use_gpu,
+            gpu_device: cfg.stt.gpu_device,
+            flash_attn: cfg.stt.flash_attn,
+            verbose: cfg.stt.verbose,
+        },
+    )?;
+    let base = DecodeOptions {
+        language: Some(cfg.language.clone()).filter(|l| !l.is_empty() && l != "auto"),
+        threads: cfg.stt.threads,
+        beam_size: cfg.stt.beam_size,
+        temperature_inc: cfg.stt.temperature_inc,
+        no_speech_thold: cfg.stt.no_speech_thold,
+        audio_ctx: cfg.stt.audio_ctx,
+        ..Default::default()
+    };
+    Ok((model, base))
+}
+
+/// One decode state with the worker's base options, warmed up: the `transcribe` subcommand.
+pub(crate) fn load_transcriber(cfg: &Config) -> anyhow::Result<(State, DecodeOptions)> {
+    let (model, base) = load_model(cfg)?;
+    let mut state = model.new_state()?;
+    // Warm-up: the first decode initializes CUDA kernels (~100+ ms extra).
+    state.transcribe(&vec![0.0; 16_000], &base, None)?;
+    Ok((state, base))
+}
+
+/// One JSON result line of the `transcribe` subcommand.
+#[derive(serde::Serialize)]
+pub(crate) struct TranscribeLine {
+    pub file: String,
+    /// Cleaned (raw with `--raw`) text; None = nothing usable recognized.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub text: Option<String>,
+    /// The language whisper used or detected.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub lang: Option<String>,
+    /// Decode time, ms.
+    pub ms: f64,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub error: Option<String>,
+}
+
+/// A wav file through the same final decode and cleanup as live speech.
+pub(crate) fn transcribe_wav(state: &mut State, path: &Path, base: &DecodeOptions, glossary: &[String], raw: bool) -> TranscribeLine {
+    let mut line = TranscribeLine { file: path.display().to_string(), text: None, lang: None, ms: 0.0, error: None };
+    let samples = match wav_samples(path) {
+        Ok(s) => s,
+        Err(e) => {
+            line.error = Some(format!("{e:#}"));
+            return line;
+        }
+    };
+    let t = Instant::now();
+    let (text, lang) = decode(state, samples, base.clone(), None, base.no_speech_thold, Speaker::Them).map_or((None, None), |(t, lang)| (Some(t), Some(lang)));
+    line.ms = t.elapsed().as_secs_f64() * 1000.0;
+    line.lang = lang;
+    line.text = text.and_then(|t| if raw { Some(t) } else { textproc::clean(&t, glossary) });
+    line
+}
+
+/// 16 kHz mono f32 samples of a PCM wav file.
+fn wav_samples(path: &Path) -> anyhow::Result<Vec<f32>> {
+    let mut r = hound::WavReader::open(path)?;
+    let spec = r.spec();
+    if spec.sample_rate != audio::SAMPLE_RATE || spec.channels != 1 {
+        anyhow::bail!("need a 16 kHz mono wav, got {} Hz, {} ch", spec.sample_rate, spec.channels);
+    }
+    let samples = r.samples::<i16>().map(|s| s.map(|v| f32::from(v) / 32_768.0)).collect::<Result<Vec<_>, _>>()?;
+    Ok(samples)
 }
 
 /// The CUDA backend downloaded in Settings (`stt.cudaDir`), unless whisper.dll ships its own.

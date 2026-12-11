@@ -1,0 +1,14 @@
+{
+  "effort": "low",
+  "language": "ru",
+  "answerMode": "confirmed",
+  "twoTier": true,
+  "llm": {
+    "backend": "openai",
+    "provider": "glm-coding"
+  },
+  "dataDir": "eval-data/data",
+  "model": "glm-5.3-flash",
+  "altModel": "glm-5.3",
+  "quickModel": "glm-5.3-flash"
+}

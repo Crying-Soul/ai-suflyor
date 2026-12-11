@@ -1,0 +1,14 @@
+{
+  "model": "glm-5.3",
+  "altModel": "glm-5.3",
+  "quickModel": "glm-5.3-flash",
+  "effort": "low",
+  "language": "ru",
+  "answerMode": "confirmed",
+  "twoTier": true,
+  "llm": { "backend": "claude-code" },
+  "claudeCode": {
+    "command": ["C:/nvm4w/nodejs/node_modules/@anthropic-ai/claude-code/bin/claude.exe"]
+  },
+  "dataDir": "eval-data/data"
+}
