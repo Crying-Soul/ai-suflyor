@@ -56,8 +56,8 @@ const SECTIONS: Section[] = [
         key: "llmType",
         label: "Тип подключения",
         kind: "llmtype",
-        options: [["key", "Ключ API"], ["subscription", "Подписка"], ["local", "Локально"]],
-        hint: "Ключ API: оплата за запрос у провайдера. Подписка: вход Claude Code использует лимиты claude.ai — один раз выполните claude login. Локально: модель на этом компьютере, без ключа и оплаты.",
+        options: [["key", "Ключ API"], ["subscription", "Подписка Claude"], ["local", "Локально"]],
+        hint: "Ключ API: оплата за запрос у провайдера. Подписка других провайдеров — тоже «Ключ API»: у GLM есть отдельный пресет «GLM Coding Plan». Подписка Claude: вход Claude Code использует лимиты claude.ai — один раз выполните claude login. Локально: модель на этом компьютере, без ключа и оплаты.",
       },
       {
         key: "llm.backend",
@@ -68,7 +68,7 @@ const SECTIONS: Section[] = [
       { key: "anthropicApiKey", label: "Ключ API", kind: "secret", show: { key: BACKEND, is: ["api"] } },
       { key: PROVIDER, label: "Провайдер", kind: "select", options: PROVIDERS.map((p): [string, string] => [p.id, p.label]), hint: " ", show: { key: BACKEND, is: ["api", "openai"] } },
       { key: "llm.apiKey", label: "Ключ API провайдера", kind: "secret", show: onlyOpenai },
-      { key: "llm.baseUrl", label: "Адрес API", kind: "text", hint: "Пусто: адрес провайдера. Свой сервер, прокси или регион: адрес до /v1, без /chat/completions.", show: onlyOpenai },
+      { key: "llm.baseUrl", label: "Адрес API", kind: "text", hint: "Пусто: адрес пресета. Свой сервер, прокси или регион: адрес до /v1, без /chat/completions. При смене провайдера поле сбрасывается.", show: onlyOpenai },
       { key: "llmCheck", label: "Проверка", kind: "llmcheck", show: onlyOpenai },
       {
         key: "userLanguage",
@@ -734,6 +734,10 @@ function syncLlm(switched: boolean): void {
   const key = rows.get("llm.apiKey")?.row;
   if (key) key.hidden = backend !== "openai" || Boolean(provider(prov).local);
   if (!switched) return;
+  // The «Адрес API» override belongs to the chosen provider: a stale one (e.g. bigmodel.cn from
+  // plain GLM) would silently point a Coding Plan key at the pay-as-you-go endpoint.
+  const bu = input("llm.baseUrl");
+  if (bu) bu.value = "";
   const defaults = defaultModels(backend, prov);
   MODEL_KEYS.forEach((k, n) => {
     const i = input(k);

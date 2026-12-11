@@ -47,7 +47,7 @@ export function check(f: Facts): ReadyItem[] {
     level: "required",
     ok: claudeOk,
     title: "Подключение к модели",
-    why: "Языковая модель пишет подсказки. Подойдёт Claude (ключ API или подписка через Claude Code), GPT, DeepSeek, Qwen, GigaChat, YandexGPT или локальная модель в Ollama.",
+    why: "Языковая модель пишет подсказки. Подойдёт Claude (ключ API или подписка через Claude Code), GLM, GPT, DeepSeek, Qwen, GigaChat, YandexGPT или локальная модель в Ollama.",
     problem: claudeOk ? undefined : problem,
     backend: f.backend,
   });

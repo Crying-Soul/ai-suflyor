@@ -31,7 +31,7 @@ export const PROVIDERS: Provider[] = [
     label: "Anthropic (Claude)",
     models: ["claude-sonnet-5-5", "claude-opus-5-5", "claude-haiku-5-5"],
     keyUrl: "https://console.anthropic.com/settings/keys",
-    hint: "Ключ API Anthropic: оплата за запрос. Подписка Claude Pro/Max сюда не подходит — для неё тип «Подписка».",
+    hint: "Ключ API Anthropic: оплата за запрос. Подписка Claude Pro/Max сюда не подходит — для неё тип «Подписка Claude».",
   },
   {
     id: "openrouter",
@@ -66,10 +66,18 @@ export const PROVIDERS: Provider[] = [
   {
     id: "glm",
     label: "GLM (Z.ai / Zhipu)",
-    models: ["glm-4.6", "glm-4.6", "glm-4.5-air"],
-    more: ["glm-4.5v"],
+    models: ["glm-5.3", "glm-5.3", "glm-5.3-flash"],
+    more: ["glm-4.6", "glm-4.5v", "glm-4.5-air"],
     keyUrl: "https://z.ai/manage-apikey/apikey-list",
-    hint: "Ключ Z.ai. Для open.bigmodel.cn укажите адрес https://open.bigmodel.cn/api/paas/v4.",
+    hint: "Ключ Z.ai, оплата за запрос. Для open.bigmodel.cn укажите адрес https://open.bigmodel.cn/api/paas/v4.",
+  },
+  {
+    id: "glm-coding",
+    label: "GLM Coding Plan (подписка Z.ai)",
+    models: ["glm-5.3", "glm-5.3", "glm-5.3-flash"],
+    more: ["glm-5.3-flashx", "glm-4.6"],
+    keyUrl: "https://z.ai/manage-apikey/apikey-list",
+    hint: "Ключ подписки GLM Coding Plan — тот же, что для Claude Code. Полные ответы: glm-5.3, быстрые: glm-5.3-flash.",
   },
   {
     id: "gemini",
