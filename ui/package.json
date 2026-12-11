@@ -1,7 +1,7 @@
 {
   "name": "suflyor",
   "productName": "Suflyor",
-  "version": "0.7.0",
+  "version": "0.8.0",
   "description": "Suflyor, a live call prompter: hears mic + system audio, transcribes locally with whisper.cpp, answers with Claude",
   "main": "dist/main.js",
   "private": true,
