@@ -276,6 +276,11 @@ impl Config {
         self.path(&self.data_dir).join("profile")
     }
 
+    /// The core's own JSON logs (`dataDir/logs`): written even without the UI around.
+    pub fn logs_dir(&self) -> PathBuf {
+        self.path(&self.data_dir).join("logs")
+    }
+
     /// Resolves a config path relative to the config file's directory.
     pub fn path(&self, p: &str) -> PathBuf {
         let p = Path::new(p);

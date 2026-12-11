@@ -25,6 +25,7 @@ use protocol::{AskKind, Command, Event, Speaker, Status, SttState, Trigger};
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 use tokio::sync::mpsc;
 use tracing::{error, info, warn};
+use tracing_subscriber::prelude::*;
 
 use crate::config::Config;
 use crate::streams::StreamSet;
@@ -223,21 +224,38 @@ fn parse_rect(s: &str) -> Result<[i32; 4], String> {
     v.try_into().map_err(|v: Vec<i32>| format!("need X,Y,W,H (4 numbers), got {}", v.len()))
 }
 
+/// stderr for the human and the UI's tee, plus a JSON file in `dataDir/logs` (daily rotation):
+/// the core runs headless too, and stderr only reaches a file while the UI is around.
+fn init_tracing(json_dir: Option<&Path>) -> Option<tracing_appender::non_blocking::WorkerGuard> {
+    let filter = tracing_subscriber::EnvFilter::try_from_default_env().unwrap_or_else(|_| "info,ort=warn".into());
+    let stderr = tracing_subscriber::fmt::layer().with_ansi(false);
+    // A log dir that cannot be created (a read-only data dir) must not panic at startup:
+    // stderr keeps working, the file sink just stays off.
+    match json_dir.filter(|d| std::fs::create_dir_all(d).is_ok()) {
+        Some(dir) => {
+            let (w, guard) = tracing_appender::non_blocking(tracing_appender::rolling::daily(dir, "core.log"));
+            tracing_subscriber::registry().with(filter).with(stderr).with(tracing_subscriber::fmt::layer().json().with_writer(w).with_ansi(false)).init();
+            Some(guard)
+        }
+        None => {
+            tracing_subscriber::registry().with(filter).with(stderr).init();
+            None
+        }
+    }
+}
+
 fn main() -> Result<()> {
-    tracing_subscriber::fmt()
-        .with_writer(std::io::stderr)
-        .with_ansi(false)
-        .with_env_filter(tracing_subscriber::EnvFilter::try_from_default_env().unwrap_or_else(|_| "info,ort=warn".into()))
-        .init();
     let args = Args::parse();
     let Some(cmd) = args.cmd else {
         let (cfg, loaded_from) = Config::load(args.config.as_deref())?;
+        let _guard = init_tracing(Some(&cfg.logs_dir()));
         match &loaded_from {
             Some(p) => info!("config: {}", p.display()),
             None => warn!("config.json not found, using defaults"),
         }
         return tokio::runtime::Builder::new_multi_thread().enable_all().build()?.block_on(run(cfg, loaded_from));
     };
+    init_tracing(None);
     let cfg = || Config::load(args.config.as_deref()).map(|(c, _)| c);
     match cmd {
         Cmd::Snap { out, monitor, rect } => {
