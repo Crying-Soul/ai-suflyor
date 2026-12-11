@@ -96,6 +96,11 @@ pub struct Outcome {
     pub quick: String,
     pub full: String,
     pub checks: Checks,
+    /// Wall-clock of each tier's request, ms; both tiers ran in parallel.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub quick_ms: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub full_ms: Option<f64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub judge: Option<Judge>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -264,10 +269,11 @@ pub fn read_run(file: &Path) -> Result<Vec<Outcome>> {
     Ok(s.lines().filter(|l| !l.trim().is_empty()).filter_map(|l| serde_json::from_str(l).ok()).collect())
 }
 
-/// Runs the set in `dir`; returns the results file.
-pub async fn run(cfg: &Config, dir: &Path, out: Option<PathBuf>, judge: bool, baseline: Option<PathBuf>) -> Result<PathBuf> {
-    let cases: Vec<Case> = std::fs::read_to_string(dir.join("questions.jsonl"))
-        .with_context(|| format!("read {}", dir.join("questions.jsonl").display()))?
+/// Runs the set in `dir`; returns the results file. `questions` replaces the dir's questions.jsonl.
+pub async fn run(cfg: &Config, dir: &Path, out: Option<PathBuf>, judge: bool, baseline: Option<PathBuf>, questions: Option<&Path>) -> Result<PathBuf> {
+    let questions = questions.map_or_else(|| dir.join("questions.jsonl"), Path::to_path_buf);
+    let cases: Vec<Case> = std::fs::read_to_string(&questions)
+        .with_context(|| format!("read {}", questions.display()))?
         .lines()
         .filter(|l| !l.trim().is_empty())
         .map(serde_json::from_str)
@@ -300,13 +306,29 @@ pub async fn run(cfg: &Config, dir: &Path, out: Option<PathBuf>, judge: bool, ba
         let wide = llm::retrieval_query(&segs, &case.question, 8);
         let turn = llm::turn_text(&segs, &case.question, llm::Screen::None, &ctx.corpus.retrieve_with(&query, (wide != query).then_some(&wide), rag::TOP_K));
         let known = format!("{full_ctx}\n{turn}");
-        let quick = one_turn(cfg, Tier::Quick, llm::system_prompt(true, quick_ctx, &cfg.user_language), &cfg.quick_model, turn.clone());
-        let full = one_turn(cfg, Tier::Full, llm::system_prompt(false, full_ctx, &cfg.user_language), &cfg.model, turn.clone());
-        let (quick, full) = tokio::join!(quick, full);
+        let timed = |tier: Tier, system: String, model: String, text: String| async move {
+            let started = std::time::Instant::now();
+            let text = one_turn(cfg, tier, system, &model, text).await;
+            (text, started.elapsed().as_secs_f64() * 1000.0)
+        };
+        let quick = timed(Tier::Quick, llm::system_prompt(true, quick_ctx, &cfg.user_language), cfg.quick_model.clone(), turn.clone());
+        let full = timed(Tier::Full, llm::system_prompt(false, full_ctx, &cfg.user_language), cfg.model.clone(), turn.clone());
+        let ((quick, quick_ms), (full, full_ms)) = tokio::join!(quick, full);
         let error = [&quick, &full].iter().find_map(|r| r.as_ref().err().map(|e| format!("{e:#}")));
         let (quick, full) = (quick.unwrap_or_default(), full.unwrap_or_default());
         let checks = check(&case.kind, &case.question, &quick, &full, &known);
-        let mut row = Outcome { id: case.id.clone(), kind: case.kind.clone(), question: case.question.clone(), quick, full, checks, judge: None, error };
+        let mut row = Outcome {
+            id: case.id.clone(),
+            kind: case.kind.clone(),
+            question: case.question.clone(),
+            quick,
+            full,
+            checks,
+            quick_ms: Some(quick_ms),
+            full_ms: Some(full_ms),
+            judge: None,
+            error,
+        };
         if judge && row.error.is_none() {
             let text = format!(
                 "<materials>\n{}\n</materials>\n<call>\n{}\n</call>\n<quick_hint>\n{}\n</quick_hint>\n<full_hint>\n{}\n</full_hint>\nGrade the hints.",
@@ -414,6 +436,8 @@ mod tests {
             quick: String::new(),
             full: String::new(),
             checks: Checks { pass, ..Default::default() },
+            quick_ms: None,
+            full_ms: None,
             judge,
             error: None,
         };

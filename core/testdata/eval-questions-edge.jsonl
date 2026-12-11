@@ -1,0 +1,12 @@
+{"id":"edge-empty-context","kind":"theory","question":"Что такое ACID в базах данных?","transcript":[]}
+{"id":"edge-ambiguous","kind":"behavioral","question":"Расскажите про это подробнее.","transcript":["Q: Здравствуйте!","A: Здравствуйте, рад познакомиться."]}
+{"id":"edge-english-in-ru","kind":"theory","question":"How does garbage collection work in Go?","transcript":["Q: Давайте к техническим вопросам."]}
+{"id":"edge-off-domain","kind":"small_talk","question":"Как приготовить борщ?","transcript":["Q: Ну что, к делу?"]}
+{"id":"edge-unclear","kind":"behavioral","question":"А с синей кнопкой что?","transcript":["Q: Смотрите, тут интерфейс."]}
+{"id":"edge-no-referent","kind":"system_design","question":"А почему не на нём?","transcript":["Q: Переходим к архитектуре."]}
+{"id":"edge-salary","kind":"salary","question":"Сколько вы хотите получать?","transcript":["Q: С опытом всё понятно."]}
+{"id":"edge-about","kind":"about","question":"Расскажите о себе.","transcript":[]}
+{"id":"edge-multi-part","kind":"theory","question":"Чем отличается процесс от потока, что такое deadlock и как его предотвратить?","transcript":["Q: Теория на минутку."]}
+{"id":"edge-mixed-lang","kind":"theory","question":"Чем отличается REST от gRPC и что выбрать для нового API?","transcript":["Q: Про API спросить хотел."]}
+{"id":"edge-smalltalk","kind":"small_talk","question":"Как у вас погода?","transcript":["Q: Пять минут до начала."]}
+{"id":"edge-double-question","kind":"behavioral","question":"Сколько лет опыта и почему выбрали Rust?","transcript":["Q: По резюме прошлись."]}

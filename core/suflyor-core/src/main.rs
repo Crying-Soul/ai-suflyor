@@ -193,6 +193,9 @@ enum Cmd {
         /// A strong model scores the answers.
         #[arg(long)]
         judge: bool,
+        /// Another questions file instead of `<dir>/questions.jsonl`.
+        #[arg(long)]
+        questions: Option<PathBuf>,
     },
     /// Wav files (16 kHz mono) through the real STT path; one JSON line per file on stdout.
     Transcribe {
@@ -366,9 +369,9 @@ fn main() -> Result<()> {
                 println!("{}", serde_json::to_string(&case)?);
             }
         }
-        Cmd::Eval { dir, out, baseline, judge } => {
+        Cmd::Eval { dir, out, baseline, judge, questions } => {
             let cfg = cfg()?;
-            tokio::runtime::Builder::new_multi_thread().enable_all().build()?.block_on(eval::run(&cfg, &dir, out, judge, baseline))?;
+            tokio::runtime::Builder::new_multi_thread().enable_all().build()?.block_on(eval::run(&cfg, &dir, out, judge, baseline, questions.as_deref()))?;
         }
     }
     Ok(())
