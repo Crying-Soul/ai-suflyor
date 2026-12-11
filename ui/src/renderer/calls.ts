@@ -489,8 +489,15 @@ api.onEvent((e) => {
     summarizing.delete(e.dir);
     loadTree().catch(fail);
     if (current?.dir === e.dir) {
-      select(e.dir).then(() => setState(e.ok ? "done" : "error", e.ok ? "Итог записан." : `Итог не записан: ${e.error}`));
+      // Unsaved notes survive: a dirty form is not re-rendered from disk.
+      const after = () => setState(e.ok ? "done" : "error", e.ok ? "Итог записан." : `Итог не записан: ${e.error}`);
+      if (dirty && typed) after();
+      else select(e.dir).then(after);
     }
+  } else if (e.ev === "core_down") {
+    // The core died before writing the summary: stop showing «Пишу итог…».
+    summarizing.clear();
+    loadTree().catch(fail);
   }
 });
 
@@ -543,11 +550,11 @@ $("btn-new-folder").onclick = () =>
     })
     .catch(fail);
 guardPopups();
-$("data-dir").onclick = () => api.calls.reveal(tree.dataDir);
 
 (async () => {
   const c = await api.calls.current();
   live = c?.dir ? c : null;
   await loadTree();
+  $("data-dir").onclick = () => api.calls.reveal(tree.dataDir);
   await select(live?.dir ?? tree.profile);
 })().catch(fail);

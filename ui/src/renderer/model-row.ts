@@ -53,7 +53,7 @@ function modelRow(m: ModelInfo, box: HTMLElement, ops: ModelOps): HTMLElement {
   const act = el("div", { className: "model-act" });
   const refresh = () => renderModels(box, ops);
   const use = async () => {
-    const res = await ops.use!(m.id);
+    const res = await ops.use!(m.id).catch((e) => ({ ok: false as const, error: String(e) }));
     ops.onUse?.(res, m);
     await refresh();
   };

@@ -510,6 +510,9 @@ api.onEvent((e: CoreEvent) => {
       break;
     case "core_down":
       status = null;
+      // The core's answer ids and screenshots are gone; a restart replays only what it saved.
+      answers.clear();
+      shots.clear();
       setPhase("error", coreDownText(e.message), e.message);
       break;
   }

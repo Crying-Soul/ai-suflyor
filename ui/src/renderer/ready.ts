@@ -74,8 +74,12 @@ function claude(item: ReadyItem): HTMLElement {
   key.setAttribute("aria-label", "Ключ API Anthropic");
   const [apiRes, apiSay] = result();
   const connect = small("Подключить", async () => {
-    const r = await api.ready.useApiKey(key.value);
-    apiSay(r.ok, r.ok ? (r.note ?? "Ключ принят и сохранён.") : (r.error ?? "Не удалось сохранить."));
+    try {
+      const r = await api.ready.useApiKey(key.value);
+      apiSay(r.ok, r.ok ? (r.note ?? "Ключ принят и сохранён.") : (r.error ?? "Не удалось сохранить."));
+    } catch (e) {
+      apiSay(false, String(e));
+    }
   }, "btn small");
   key.onkeydown = (e) => e.key === "Enter" && connect.click();
   panes.api.append(
@@ -90,19 +94,24 @@ function claude(item: ReadyItem): HTMLElement {
     command("claude login"),
     el("div", { className: "row" }, small("Проверить и использовать", async () => {
       codeSay(true, "Проверяю…");
-      const r = await api.ready.useClaudeCode();
-      codeSay(r.ok, r.ok ? "Claude Code найден и подключён." : (r.error ?? "Не найден."));
+      await api.ready.useClaudeCode().then(
+        (r) => codeSay(r.ok, r.ok ? "Claude Code найден и подключён." : (r.error ?? "Не найден.")),
+        (e) => codeSay(false, String(e)),
+      );
     }, "btn small")),
     codeRes,
   );
   const [freeRes, freeSay] = result();
   panes.other.append(
-    el("p", { className: "hint", textContent: "Бесплатно, без ключа: локальная модель в Ollama. Установите Ollama с ollama.com и скачайте модель (~9 ГБ, лучше с видеокартой от 12 ГБ; на слабой — qwen3:4b):" }),
+    el("p", { className: "hint", textContent: "Бесплатно, без ключа: локальная модель в Ollama. Установите Ollama с ollama.com и скачайте модель (14b — ~9 ГБ, лучше с видеокартой от 12 ГБ; на слабой машине берите 4b):" }),
     command("ollama pull qwen3:14b"),
+    command("ollama pull qwen3:4b"),
     el("div", { className: "row" }, small("Подключить Ollama", async () => {
       freeSay(true, "Проверяю…");
-      const r = await api.ready.useOllama();
-      freeSay(r.ok, r.ok ? (r.note ?? "Ollama подключена.") : (r.error ?? "Не удалось."));
+      await api.ready.useOllama().then(
+        (r) => freeSay(r.ok, r.ok ? (r.note ?? "Ollama подключена.") : (r.error ?? "Не удалось.")),
+        (e) => freeSay(false, String(e)),
+      );
     }, "btn small")),
     freeRes,
     el("p", { className: "hint", textContent: "Бесплатный пакет токенов для физлиц есть у GigaChat (developers.sber.ru). Или GPT, Gemini, DeepSeek, Qwen, Kimi, GLM, GigaChat, YandexGPT, OpenRouter или локальная модель в Ollama и LM Studio. Выберите провайдера, вставьте его ключ и модель." }),

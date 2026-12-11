@@ -119,6 +119,15 @@ export class CoreProcess {
     setTimeout(() => p.exitCode === null && p.kill(), 1500);
   }
 
+  /** Immediate kill: a crash path cannot wait for the graceful shutdown. */
+  killNow(): void {
+    this.stopping = true;
+    this.restartPending = false;
+    this.clearRetry();
+    const p = this.proc;
+    if (p && p.exitCode === null) p.kill();
+  }
+
   private clearRetry(): void {
     if (this.retryTimer) clearTimeout(this.retryTimer);
     this.retryTimer = null;

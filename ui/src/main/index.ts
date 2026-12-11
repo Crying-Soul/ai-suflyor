@@ -11,7 +11,7 @@ import { CoreProcess } from "./core";
 import { apiKey, coreEnv, encryptStoredKey, llmKey, secretPatch } from "./api-key";
 import { configPath, coreArgs, loadHotkeys, newConfigPath, readRaw, rootDir, writeConfig } from "./config";
 import { migrateContext, registerCallsIpc } from "./calls-ipc";
-import { markStarted } from "./calls";
+import { kindOf, markStarted } from "./calls";
 import { registerModelsIpc } from "./models-ipc";
 import { checkProtection, registerPrivacyIpc } from "./privacy";
 import * as branding from "./branding";
@@ -45,6 +45,18 @@ function emit(e: CoreEvent): void {
 
 /** Opening a call replays its transcript and answers: the windows drop what they show first. */
 function openCall(dir: string): void {
+  // The dir comes from the renderer: only a real call under the data dir is written to and sent on.
+  // kindOf throws for a dir outside the tree, and a throw here would hit the fatal handler.
+  let call = false;
+  try {
+    call = !!dataDir && kindOf(dataDir, dir) === "call";
+  } catch {
+    // not under dataDir: not a call
+  }
+  if (!call) {
+    console.warn(`[calls] not a call directory: ${dir}`);
+    return;
+  }
   try {
     markStarted(dir);
   } catch (e) {
@@ -169,9 +181,20 @@ function registerUpdateIpc(): void {
 const logDir = path.join(app.getPath("userData"), "logs");
 startLogs(logDir);
 
+// Renderer consoles never reached the log file: tee them, and renderer crashes, into it.
+app.on("web-contents-created", (_e, wc) => {
+  wc.on("console-message", (_ev, level, message) => {
+    const line = `[renderer:${["verbose", "info", "warn", "error"][level] ?? level}] ${message}`;
+    if (level === 3) console.error(line);
+    else console.log(line);
+  });
+  wc.on("render-process-gone", (_ev, details) => console.error(`[renderer-gone] ${details.reason}${details.exitCode ? ` (exit ${details.exitCode})` : ""}`));
+});
+
 // A crash must not pop Electron's dialog with the app's name and stack paths onto a shared screen: log and die quietly.
 const fatal = (kind: string) => (e: unknown) => {
   console.error(`[${kind}]`, e);
+  core.killNow(); // the spawned core would outlive us: a zombie holding the mic
   app.exit(1);
 };
 process.on("uncaughtException", fatal("crash"));

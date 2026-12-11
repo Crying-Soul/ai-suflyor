@@ -82,11 +82,22 @@ export async function fetchPart(url: string, part: string, job: Job, totalHint: 
   job.received = start;
   job.total = totalHint || start + Number(res.headers.get("content-length") ?? 0);
   const ws = fs.createWriteStream(part, { flags: start ? "a" : "w" });
+  // A full disk or a locked file must not become an uncaughtException or hang the drain await.
+  let wsError: Error | null = null;
+  ws.on("error", (e) => {
+    wsError = e;
+    ws.destroy();
+  });
   try {
     for await (const chunk of res.body as unknown as AsyncIterable<Uint8Array>) {
       job.received += chunk.length;
-      if (!ws.write(chunk)) await once(ws, "drain");
+      // Checked before the write too: an error right after a write that returned true would
+      // otherwise wait below for a drain that never comes.
+      if (wsError) throw wsError;
+      if (!ws.write(chunk)) await Promise.race([once(ws, "drain"), once(ws, "error")]);
+      if (wsError) throw wsError;
     }
+    if (wsError) throw wsError;
   } finally {
     await new Promise<void>((resolve) => ws.end(() => resolve()));
   }

@@ -517,7 +517,7 @@ function brandControl(id: string): HTMLElement {
     if (!f) return;
     if (f.size > ICON_MAX_BYTES) return say(iconErr, "Файл больше 1 МБ");
     const path = api.pathForFile(f);
-    const r = await api.brand.checkIcon(path);
+    const r = await api.brand.checkIcon(path).catch((e) => ({ error: String(e) }));
     if ("error" in r) return say(iconErr, r.error);
     iconErr.textContent = "";
     icon = path;
@@ -537,15 +537,20 @@ function brandControl(id: string): HTMLElement {
     applyBtn.disabled = resetBtn.disabled = true;
     status.classList.remove("error");
     status.textContent = "Готовлю файл программы…";
-    const r = await api.brand.apply(value, icon);
-    // Success quits the app; an answer means nothing changed.
-    if (r) fail(r.error);
-    applyBtn.disabled = resetBtn.disabled = false;
+    try {
+      const r = await api.brand.apply(value, icon);
+      // Success quits the app; an answer means nothing changed.
+      if (r) fail(r.error);
+    } catch (e) {
+      fail(String(e));
+    } finally {
+      applyBtn.disabled = resetBtn.disabled = false;
+    }
   };
   resetBtn.onclick = async () => {
     if (!(await askConfirm(`Вернуть имя «${original}» и исходный значок? Программа перезапустится.`, "Вернуть"))) return;
     applyBtn.disabled = resetBtn.disabled = true;
-    await api.brand.reset();
+    await api.brand.reset().catch((e) => fail(String(e)));
     await load();
     applyBtn.disabled = resetBtn.disabled = false;
   };
@@ -787,7 +792,7 @@ form.addEventListener("submit", async (e) => {
   saveBtn.disabled = true;
   saveState.className = "";
   saveState.textContent = "Сохраняю…";
-  const res = await api.saveConfig(patch);
+  const res = await api.saveConfig(patch).catch((e) => ({ ok: false as const, error: String(e), live: false }));
   saveBtn.disabled = false;
   if (!res.ok) {
     saveState.className = "error";
