@@ -2,8 +2,8 @@ import type { HotkeyAction, Hotkeys, RendererApi, UiMessage } from "../shared/pr
 import { DEFAULT_THEME, isTheme } from "../shared/protocol";
 import { MARK_SVG } from "../shared/mark";
 
-export { coreDownText, humanError, keyLabel, modelLabel, sttLabel } from "./words";
-import { keyLabel } from "./words";
+export { coreDownText, humanError, modelLabel, sttLabel } from "./words";
+import { keyLabel as formatKeyLabel } from "./words";
 
 declare global {
   interface Window {
@@ -12,9 +12,14 @@ declare global {
 }
 
 export const api = window.api;
+export const keyLabel = (accelerator: string) => formatKeyLabel(accelerator, api.isMac);
+document.documentElement.dataset.platform = api.isMac ? "macos" : "windows";
 
 // Every page imports this module: the theme comes in the page URL (main's `load`), then live by `{kind: "theme"}`.
-const theme = new URLSearchParams(location.search).get("theme");
+const params = new URLSearchParams(location.search);
+const theme = params.get("theme");
+if (params.get("presentation") === "hud") document.body.classList.add("hud", "through");
+if (params.get("presentation") === "transcript") document.body.classList.add("separate-transcript");
 document.documentElement.dataset.theme = isTheme(theme) ? theme : DEFAULT_THEME;
 api.onUi((m) => {
   if (m.kind === "theme") document.documentElement.dataset.theme = m.id;
@@ -131,6 +136,8 @@ export function overlayUi(cb: (m: Exclude<UiMessage, { kind: "mode" }>) => void 
     if (m.kind !== "mode") return cb(m);
     document.body.classList.toggle("mini", m.mini);
     document.body.classList.toggle("through", m.clickThrough);
+    document.body.classList.toggle("hud", m.hud === true);
+    document.body.classList.toggle("separate-transcript", m.separateTranscript === true);
   });
   guardPopups();
 }

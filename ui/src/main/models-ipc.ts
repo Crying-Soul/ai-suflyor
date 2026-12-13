@@ -23,7 +23,10 @@ const modelsDir = () => (isPackaged ? path.join(app.getPath("userData"), "whispe
 /** stt.model as an absolute path (relative ones resolve against the config's folder, as in the core). */
 export function activeModel(): string {
   const p = (readRaw().stt as { model?: string } | undefined)?.model || "whisper/ggml-large-v3-turbo.bin";
-  return configRel(p);
+  const configured = configRel(p);
+  if (fs.existsSync(configured) || !isPackaged || path.isAbsolute(p)) return configured;
+  const bundled = path.join(process.resourcesPath, p);
+  return fs.existsSync(bundled) ? bundled : configured;
 }
 
 /** The CUDA backend: next to whisper.dll in dev (get-whisper.ps1 -Cuda), else stt.cudaDir. */
@@ -42,6 +45,16 @@ export function registerModelsIpc(deps: ModelsDeps): void {
   d = deps;
   models.useFetch(net.fetch as typeof fetch);
   const changed = modelsChanged;
+  if (process.platform === "win32") registerCudaIpc(changed);
+  ipcMain.handle("models:list", () => models.list(modelsDir(), activeModel()));
+  // Not awaited: the download outlives the request; progress arrives as models:changed.
+  ipcMain.handle("models:download", (_e, id: string) => void getModel(id));
+  ipcMain.on("models:cancel", (_e, id: string) => models.cancel(id));
+  ipcMain.handle("models:remove", (_e, id: string) => models.remove(modelsDir(), id, activeModel()));
+  ipcMain.handle("models:use", (_e, id: string) => useModel(id));
+}
+
+function registerCudaIpc(changed: () => void): void {
   ipcMain.handle("pack:status", (_e, id: PackId) => PACKS[id].pack.status(PACKS[id].dir()));
   // Not awaited, like the whisper download: progress arrives as models:changed.
   ipcMain.handle("pack:download", (_e, id: PackId) => {
@@ -50,12 +63,6 @@ export function registerModelsIpc(deps: ModelsDeps): void {
     void pack.download(dir(), changed).then(() => id === "cuda" && pack.status(dir()).state === "installed" && d.core.restart());
   });
   ipcMain.on("pack:cancel", (_e, id: PackId) => PACKS[id].pack.cancel());
-  ipcMain.handle("models:list", () => models.list(modelsDir(), activeModel()));
-  // Not awaited: the download outlives the request; progress arrives as models:changed.
-  ipcMain.handle("models:download", (_e, id: string) => void getModel(id));
-  ipcMain.on("models:cancel", (_e, id: string) => models.cancel(id));
-  ipcMain.handle("models:remove", (_e, id: string) => models.remove(modelsDir(), id, activeModel()));
-  ipcMain.handle("models:use", (_e, id: string) => useModel(id));
 }
 
 /** Points stt.model at a downloaded model (relative to the config when it is inside its folder). */

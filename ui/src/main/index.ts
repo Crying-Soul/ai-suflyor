@@ -1,4 +1,4 @@
-import { app, BrowserWindow, clipboard, globalShortcut, ipcMain, shell } from "electron";
+import { app, BrowserWindow, clipboard, globalShortcut, ipcMain, Menu, shell, systemPreferences } from "electron";
 import { execFile } from "node:child_process";
 import path from "node:path";
 import type { CallInfo, Command, ConfigSnapshot, CoreEvent, HotkeyAction, LlmCheck, LlmCheckRequest, SaveResult, Status } from "../shared/protocol";
@@ -17,7 +17,7 @@ import { checkProtection, registerPrivacyIpc } from "./privacy";
 import * as branding from "./branding";
 import * as readiness from "./readiness";
 import { forgetClaudeCodeCheck, readyItems, refreshReady, registerReadyIpc } from "./ready-ipc";
-import { createOverlay, openCalls, openReady, openSettings, sendUi, setTheme, toggleClickThrough, togglePreset, toggleWindows, wins, zoom } from "./windows";
+import { createOverlay, openCalls, openReady, openSettings, openTranscript, sendUi, setTheme, toggleClickThrough, togglePreset, toggleWindows, wins, zoom } from "./windows";
 
 const overlays = wins.overlays;
 /** Why the core is not running (core_down), cleared by its `ready`. */
@@ -206,16 +206,42 @@ if (branding.handOver()) app.exit(0);
 // A second copy would add a second tray and core and fight over the hotkeys and config.json.
 else if (!app.requestSingleInstanceLock()) app.exit(0);
 app.on("second-instance", () => {
-  for (const w of Object.values(overlays)) w.showInactive();
+  if (process.platform === "darwin") {
+    if (overlays.hints) overlays.hints.showInactive();
+    else openReady();
+  } else {
+    for (const w of Object.values(overlays)) w.showInactive();
+  }
 });
 
 // Pages never navigate: a file dropped on a window would load with the preload and its `api`.
 app.on("web-contents-created", (_e, wc) => {
   wc.on("will-navigate", (e) => e.preventDefault());
   wc.setWindowOpenHandler(() => ({ action: "deny" }));
+  // Accessory apps have no visible application menu. Keep the standard Mac
+  // editing keys available in settings, including password fields.
+  if (process.platform === "darwin") {
+    const edit = new Map<string, () => void>([
+      ["v", () => wc.paste()], ["shift+v", () => wc.pasteAndMatchStyle()],
+      ["c", () => wc.copy()], ["x", () => wc.cut()], ["a", () => wc.selectAll()],
+      ["z", () => wc.undo()], ["shift+z", () => wc.redo()],
+    ]);
+    wc.on("before-input-event", (e, input) => {
+      if (input.type !== "keyDown" || !input.meta || input.control || input.alt) return;
+      const command = edit.get(`${input.shift ? "shift+" : ""}${input.key.toLowerCase()}`);
+      if (command) { e.preventDefault(); command(); }
+    });
+  }
 });
 
 app.whenReady().then(() => {
+  // macOS routes standard editing shortcuts through the application menu.
+  if (process.platform === "darwin") {
+    // AeroSpace treats borderless accessory windows as unmanaged popups, so
+    // hints stay over the workspace instead of entering its tiling tree.
+    app.setActivationPolicy("accessory");
+    Menu.setApplicationMenu(Menu.buildFromTemplate([{ role: "appMenu" }, { role: "editMenu" }, { role: "windowMenu" }]));
+  }
   ipcMain.on("core-cmd", (_e, cmd: Command) => {
     if (cmd.cmd === "open_call") return openCall(cmd.dir);
     core.send(cmd);
@@ -260,6 +286,7 @@ app.whenReady().then(() => {
   createTray({
     toggleWindows,
     openCalls,
+    openTranscript,
     openSettings,
     togglePreset,
     toggleClickThrough,
@@ -279,6 +306,9 @@ app.whenReady().then(() => {
   // The core reads the migrated profile, so it starts after the migration.
   resolveDataDir()
     .then(migrateContext)
+    .then(async () => {
+      if (process.platform === "darwin") await systemPreferences.askForMediaAccess("microphone");
+    })
     .finally(() => core.start());
   // A fresh install has no model and no Claude: «Проверка готовности» alone first, the overlays after it.
   void readyItems().then((items) => {

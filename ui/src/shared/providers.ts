@@ -21,8 +21,10 @@ export const PROVIDERS: Provider[] = [
   {
     id: "openai",
     label: "OpenAI (GPT)",
-    models: ["gpt-5", "gpt-5", "gpt-4.1-mini"],
-    more: ["gpt-5-mini", "gpt-5-nano", "gpt-4.1"],
+    // All three support the Chat Completions endpoint used by the core. Terra is the
+    // everyday fast default; Sol is the higher-quality alternative; Luna is the
+    // low-cost quick option.
+    models: ["gpt-6.1-terra", "gpt-6.2-sol", "gpt-6-luna"],
     keyUrl: "https://platform.openai.com/api-keys",
     hint: "Ключ на platform.openai.com → API keys. Подписка ChatGPT Plus сюда не подходит: API оплачивается отдельно.",
   },

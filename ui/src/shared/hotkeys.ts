@@ -44,23 +44,30 @@ type Press = Pick<KeyboardEvent, "code" | "ctrlKey" | "altKey" | "shiftKey" | "m
 
 /** The accelerator a key press makes, or null while only modifiers are down or the key cannot be global
  * (a plain letter would fire in every app). */
-export function accelerator(e: Press): string | null {
+export function accelerator(e: Press, isMac = false): string | null {
   const key = keyName(e.code);
   if (!key) return null;
-  const mods = [e.ctrlKey && "CommandOrControl", e.altKey && "Alt", e.shiftKey && "Shift", e.metaKey && "Super"].filter(Boolean);
+  const mods = [e.ctrlKey && (isMac ? "Control" : "CommandOrControl"), e.altKey && "Alt", e.shiftKey && "Shift", e.metaKey && (isMac ? "Command" : "Super")].filter(Boolean);
   if (!mods.length && !/^F\d+$/.test(key)) return null;
   return [...mods, key].join("+");
 }
 
 /** Actions that share one accelerator with another, by action. */
-export function duplicates(keys: Partial<Hotkeys>): Map<string, string[]> {
+export function duplicates(keys: Partial<Hotkeys>, isMac = false): Map<string, string[]> {
   const by = new Map<string, string[]>();
   for (const [action, accel] of Object.entries(keys)) {
     if (!accel) continue;
     const norm = accel
       .toLowerCase()
       .split("+")
-      .map((k) => (["cmdorctrl", "ctrl", "control", "commandorcontrol"].includes(k) ? "ctrl" : k))
+      .map((key) => {
+        if (["cmdorctrl", "commandorcontrol"].includes(key)) return isMac ? "command" : "ctrl";
+        if (["ctrl", "control"].includes(key)) return "ctrl";
+        if (isMac && ["cmd", "command", "super", "meta"].includes(key)) return "command";
+        if (key === "option") return "alt";
+        return key;
+      })
+      .sort()
       .join("+");
     by.set(norm, [...(by.get(norm) ?? []), action]);
   }

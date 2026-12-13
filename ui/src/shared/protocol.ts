@@ -165,7 +165,7 @@ export interface ModelInfo {
 
 /** One line of «Готовность»: something the app needs, whether it is there, and what fixes it. */
 export interface ReadyItem {
-  id: "core" | "whisper" | "cuda" | "claude" | "audio";
+  id: "core" | "whisper" | "cuda" | "claude" | "audio" | "microphone";
   /** required: nothing works without it; recommended: works, but worse; optional: one feature. */
   level: "required" | "recommended" | "optional";
   ok: boolean;
@@ -192,6 +192,7 @@ interface ReadyApi {
   openLogs(): void;
   /** Starts the core again, also after it gave up restarting by itself. */
   restartCore(): void;
+  requestMicrophone(): Promise<void>;
   onChange(cb: (items: ReadyItem[]) => void): void;
 }
 
@@ -265,7 +266,7 @@ export const toTheme = (v: unknown): ThemeId => (isTheme(v) ? v : Object.hasOwn(
 
 /** Main -> overlay messages that are not core events: window mode and hotkey actions. */
 export type UiMessage =
-  | { kind: "mode"; mini: boolean; clickThrough: boolean }
+  | { kind: "mode"; mini: boolean; clickThrough: boolean; hud?: boolean; separateTranscript?: boolean }
   /** Show an older (-1) or newer (1) answer. */
   | { kind: "nav"; dir: -1 | 1 }
   /** Copy the answer on show. */
@@ -287,9 +288,10 @@ export interface PrivacyReport {
   /** Image data URL of the display with the overlays, as other apps capture it. */
   image: string;
   /** Each window and whether Windows hides it from capture (display affinity 0x11). */
-  windows: { name: string; hidden: boolean }[];
+  windows: { name: string; hidden: boolean | null }[];
   /** Windows 10 2004+ (build 19041): older builds show protected windows as black boxes. */
-  osOk: boolean;
+  osOk: boolean | null;
+  note?: string;
 }
 
 /** Settings → Кастомизация: the name and icon in Task Manager. */
@@ -320,6 +322,7 @@ interface BrandApi {
 }
 
 export interface RendererApi {
+  isMac: boolean;
   send(cmd: Command): void;
   onEvent(cb: (e: CoreEvent) => void): void;
   /** Opens Settings, on `section` if given ("guide": the in-app guide). */

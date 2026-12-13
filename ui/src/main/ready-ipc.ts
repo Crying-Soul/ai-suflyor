@@ -1,11 +1,11 @@
 // «Готовность»: what is missing before a call, and the way to get it.
-import { app, ipcMain, shell } from "electron";
+import { app, ipcMain, shell, systemPreferences } from "electron";
 import { execFile } from "node:child_process";
 import fs from "node:fs";
 import { promisify } from "node:util";
 import type { ReadyItem, SaveResult, Status } from "../shared/protocol";
 import { PROVIDERS } from "../shared/providers";
-import { apiKey, llmKey } from "./api-key";
+import { apiKey, coreEnv, llmKey } from "./api-key";
 import { readRaw } from "./config";
 import type { CoreProcess } from "./core";
 import { cuda } from "./cuda";
@@ -29,7 +29,7 @@ let claudeCodeOk: boolean | null = null;
 async function checkClaudeCode(): Promise<boolean> {
   if (claudeCodeOk !== null) return claudeCodeOk;
   const cmd = ((readRaw().claudeCode as { command?: string[] } | undefined)?.command ?? ["claude"]).filter(Boolean);
-  claudeCodeOk = await promisify(execFile)(cmd[0] ?? "claude", [...cmd.slice(1), "--version"], { timeout: 10_000, windowsHide: true }).then(
+  claudeCodeOk = await promisify(execFile)(cmd[0] ?? "claude", [...cmd.slice(1), "--version"], { timeout: 10_000, windowsHide: true, env: coreEnv() }).then(
     () => true,
     () => false,
   );
@@ -41,7 +41,7 @@ export function forgetClaudeCodeCheck(): void {
   claudeCodeOk = null;
 }
 
-const nvidia: Promise<boolean> = app
+const nvidia: Promise<boolean> = process.platform !== "win32" ? Promise.resolve(false) : app
   .whenReady()
   .then(() => app.getGPUInfo("basic"))
   .then((i) => ((i as { gpuDevice?: { vendorId: number }[] }).gpuDevice ?? []).some((g) => g.vendorId === 0x10de))
@@ -52,6 +52,7 @@ export async function readyItems(): Promise<ReadyItem[]> {
   const llm = (raw.llm ?? {}) as { backend?: string; provider?: string };
   const backend = llm.backend === "claude-code" || llm.backend === "openai" ? llm.backend : "api";
   const local = PROVIDERS.some((p) => p.id === llm.provider && p.local);
+  const hasNvidia = await nvidia;
   return readiness.check({
     coreError: d.coreError(),
     modelExists: fs.existsSync(activeModel()),
@@ -59,8 +60,10 @@ export async function readyItems(): Promise<ReadyItem[]> {
     apiKey: Boolean(apiKey() || process.env.ANTHROPIC_API_KEY),
     llmReady: local || Boolean(llmKey() || process.env.SUFLYOR_LLM_API_KEY),
     claudeCodeOk: backend === "claude-code" && (await checkClaudeCode()),
-    nvidia: await nvidia,
-    cudaInstalled: cuda.status(cudaDir()).state === "installed",
+    nvidia: hasNvidia,
+    metal: process.platform === "darwin",
+    microphoneAccess: process.platform === "darwin" ? systemPreferences.getMediaAccessStatus("microphone") : undefined,
+    cudaInstalled: hasNvidia && cuda.status(cudaDir()).state === "installed",
     status: d.lastStatus(),
   });
 }
@@ -91,6 +94,12 @@ async function checkApiKey(key: string): Promise<"ok" | "rejected" | "offline"> 
 export function registerReadyIpc(deps: ReadyDeps): void {
   d = deps;
   ipcMain.on("core:restart", () => d.core.restart());
+  ipcMain.handle("permissions:microphone", async () => {
+    if (process.platform !== "darwin") return;
+    if (await systemPreferences.askForMediaAccess("microphone")) d.core.restart();
+    else await shell.openExternal("x-apple.systempreferences:com.apple.preference.security?Privacy_Microphone");
+    refreshReady();
+  });
   ipcMain.handle("ready:list", readyItems);
   ipcMain.on("ready:open", openReady);
   ipcMain.handle("ready:apiKey", async (_e, key: string) => {

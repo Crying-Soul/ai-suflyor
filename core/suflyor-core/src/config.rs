@@ -114,7 +114,7 @@ pub struct SttConfig {
 impl Default for SttConfig {
     fn default() -> Self {
         Self {
-            dll: "whisper/whisper.dll".into(),
+            dll: default_whisper_library(),
             model: "whisper/ggml-large-v3-turbo.bin".into(),
             cuda_dir: "cuda".into(),
             use_gpu: true,
@@ -130,6 +130,10 @@ impl Default for SttConfig {
             eot: EotConfig::default(),
         }
     }
+}
+
+fn default_whisper_library() -> String {
+    if cfg!(target_os = "macos") { "whisper/libwhisper.dylib".into() } else { "whisper/whisper.dll".into() }
 }
 
 #[derive(Debug, Clone, Default, Deserialize, Serialize)]
@@ -291,9 +295,13 @@ impl Config {
         if here.exists() {
             return here;
         }
-        // Installed: config.json lives in %APPDATA%, the bundled whisper/ and models/ next to the exe.
-        let bundled = std::env::current_exe().ok().and_then(|e| Some(e.parent()?.join(p)));
-        bundled.filter(|b| b.exists()).unwrap_or(here)
+        // Installed: config.json lives in userData, while the bundled assets
+        // are under Electron's Resources directory. The UI passes this
+        // explicitly, which also makes test and helper launches deterministic.
+        let resource_dir = std::env::var_os("SUFLYOR_RESOURCE_DIR")
+            .map(PathBuf::from)
+            .or_else(|| std::env::current_exe().ok().and_then(|e| e.parent().map(Path::to_path_buf)));
+        resource_dir.map(|dir| dir.join(p)).filter(|b| b.exists()).unwrap_or(here)
     }
 }
 

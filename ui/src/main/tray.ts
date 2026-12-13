@@ -3,10 +3,12 @@
 import { app, Menu, Tray, nativeImage } from "electron";
 import { rasterize } from "../shared/mark";
 import { customIcon, customName } from "./branding";
+import { updatesSupported } from "./update";
 
 interface TrayActions {
   toggleWindows(): void;
   openCalls(): void;
+  openTranscript(): void;
   openSettings(section?: string): void;
   togglePreset(): void;
   toggleClickThrough(): void;
@@ -42,16 +44,17 @@ export function createTray(a: TrayActions): void {
   tray.setToolTip(customName() ?? app.getName());
   tray.setContextMenu(
     Menu.buildFromTemplate([
-      { label: "Показать или скрыть окна", click: a.toggleWindows },
+      { label: process.platform === "darwin" ? "Показать или скрыть подсказку" : "Показать или скрыть окна", click: a.toggleWindows },
+      ...(process.platform === "darwin" ? [{ label: "Транскрипт", click: a.openTranscript }] : []),
       { label: "Звонки", click: a.openCalls },
       { label: "Настройки", click: () => a.openSettings() },
       { label: "Справка", click: () => a.openSettings("guide") },
       { label: "Проверка готовности", click: a.openReady },
-      { label: "Проверить обновления", click: a.checkUpdates },
+      ...(updatesSupported ? [{ label: "Проверить обновления", click: a.checkUpdates }] : []),
       { label: "Перезапустить ядро", click: a.restartCore },
       { type: "separator" },
       { label: "«У камеры»", click: a.togglePreset },
-      { label: "Клики сквозь окна", click: a.toggleClickThrough },
+      { label: process.platform === "darwin" ? "Переместить подсказку / пропускать клики" : "Клики сквозь окна", click: a.toggleClickThrough },
       { type: "separator" },
       { label: "Выход", click: a.quit },
     ]),

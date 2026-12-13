@@ -2,8 +2,9 @@
 import type { ErrorKind, Status, SttState } from "../shared/protocol";
 
 /** "CommandOrControl+Alt+PageUp" as the user reads it: "Ctrl+Alt+PageUp". */
-export function keyLabel(accel: string): string {
-  return accel.replace(/CommandOrControl|CmdOrCtrl/g, "Ctrl");
+export function keyLabel(accel: string, isMac = false): string {
+  const label = accel.replace(/CommandOrControl|CmdOrCtrl/g, isMac ? "⌘" : "Ctrl");
+  return isMac ? label.replace(/Command|Super|Meta/g, "⌘").replace(/Control|Ctrl/g, "⌃").replace(/Alt|Option/g, "⌥") : label;
 }
 
 /** Russian label of the core's STT state. */

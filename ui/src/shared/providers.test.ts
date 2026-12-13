@@ -19,6 +19,11 @@ test("model suggestions follow the connection", () => {
   assert.equal(provider("nope").id, "custom");
 });
 
+test("OpenAI presets use current Chat Completions models", () => {
+  assert.deepEqual(defaultModels("openai", "openai"), ["gpt-6.1-terra", "gpt-6.2-sol", "gpt-6-luna"]);
+  assert.deepEqual(modelChoices("openai", "openai"), ["gpt-6.1-terra", "gpt-6.2-sol", "gpt-6-luna"]);
+});
+
 test("connection type follows backend and provider", () => {
   assert.equal(connectionType("api", "deepseek"), "key");
   assert.equal(connectionType("openai", "deepseek"), "key");

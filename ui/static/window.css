@@ -23,3 +23,5 @@
 progress { width: 5rem; height: 6px; border: 0; border-radius: var(--radius-pill); background: var(--color-paper-3); overflow: hidden; appearance: none; }
 progress::-webkit-progress-bar { background: var(--color-paper-3); }
 progress::-webkit-progress-value { background: var(--color-ink-2); border-radius: var(--radius-pill); transition: width var(--dur-short) var(--ease-out); }
+
+[data-platform="macos"] .window-head { padding-left: 90px; padding-right: var(--space-lg); }

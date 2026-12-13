@@ -6,6 +6,7 @@ import type { ThemeId, UiMessage } from "../shared/protocol";
 import { toTheme } from "../shared/protocol";
 import { customIcon } from "./branding";
 import { markImage } from "./tray";
+import { isMac } from "./config";
 import { writeAtomic } from "./json-file";
 
 type OverlayName = "transcript" | "hints";
@@ -100,6 +101,11 @@ function boundsFor(name: OverlayName, preset: Preset): Rectangle {
 
 function defaultBounds(name: OverlayName): Rectangle {
   const a = screen.getPrimaryDisplay().workArea;
+  if (isMac && name === "hints") {
+    const width = Math.min(780, a.width - 80);
+    const height = Math.min(360, a.height - 100);
+    return { x: Math.round(a.x + (a.width - width) / 2), y: a.y + a.height - height - 40, width, height };
+  }
   return name === "transcript"
     ? { x: a.x + 40, y: a.y + 40, width: 420, height: Math.min(640, a.height - 80) }
     : { x: a.x + a.width - 500, y: a.y + 40, width: 460, height: Math.min(560, a.height - 80) };
@@ -107,16 +113,16 @@ function defaultBounds(name: OverlayName): Rectangle {
 
 /** Loads a page with the theme in its URL, so it paints in that theme from the first frame. */
 function load(w: BrowserWindow, page: string, hash?: string): void {
-  void w.loadFile(path.join(__dirname, `${page}.html`), { query: { theme: win.theme }, hash });
+  void w.loadFile(path.join(__dirname, `${page}.html`), { query: { theme: win.theme, presentation: isMac ? (page === "hints" ? "hud" : page === "transcript" ? "transcript" : "") : "" }, hash });
 }
 
 export function setTheme(id: ThemeId): void {
   win.theme = id;
   saveState();
   for (const w of BrowserWindow.getAllWindows()) {
-    w.setBackgroundColor(paper());
+    w.setBackgroundColor(isMac && w === overlays.hints ? "#00000000" : paper());
     // Only the normal windows have native caption buttons; overlays are frameless.
-    if (w === wins.settings || w === wins.calls || w === wins.ready) w.setTitleBarOverlay(titleBar());
+    if (!isMac && (w === wins.settings || w === wins.calls || w === wins.ready)) w.setTitleBarOverlay(titleBar());
     sendUi(w, { kind: "theme", id });
   }
 }
@@ -124,27 +130,50 @@ export function setTheme(id: ThemeId): void {
 /** `replay` sends a reloaded page what it missed (the last status and call). */
 export function createOverlay(name: OverlayName, replay: (w: BrowserWindow) => void): void {
   const mini = win.preset === "camera" && name === "hints";
+  const hud = isMac && name === "hints";
+  const separateTranscript = isMac && name === "transcript";
   const w = new BrowserWindow({
     ...boundsFor(name, win.preset),
     minWidth: 320,
     minHeight: mini ? 120 : 260,
-    frame: false,
+    frame: separateTranscript,
+    titleBarStyle: separateTranscript ? "hidden" : undefined,
+    trafficLightPosition: separateTranscript ? { x: 14, y: 13 } : undefined,
+    type: hud ? "panel" : undefined,
+    transparent: hud,
+    hasShadow: !hud,
+    resizable: !hud,
+    minimizable: !hud,
+    maximizable: !hud,
+    fullscreenable: !hud,
+    closable: !hud,
     // Clicks work, but the keyboard stays in the call app: typing in chat is never stolen.
-    focusable: false,
+    focusable: separateTranscript,
     // Not in the taskbar or Alt+Tab, where a share or a recording could show its preview.
-    skipTaskbar: true,
+    skipTaskbar: !separateTranscript,
     // Opaque: a transparent frameless window loses edge resizing on Windows.
-    backgroundColor: paper(),
-    alwaysOnTop: true,
+    backgroundColor: hud ? "#00000000" : paper(),
+    alwaysOnTop: !separateTranscript,
     show: false,
-    title: name === "transcript" ? "Транскрипт" : "Подсказки",
+    title: name === "transcript" ? "Транскрипт" : hud ? "Suflyor HUD" : "Подсказки",
     webPreferences: webPreferences(),
   });
-  w.setAlwaysOnTop(true, "screen-saver");
-  // Hides the overlay from screen sharing and screenshots (WDA_EXCLUDEFROMCAPTURE).
+  if (!separateTranscript) w.setAlwaysOnTop(true, "screen-saver");
+  if (hud) {
+    w.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: true, skipTransformProcessType: true });
+    w.setIgnoreMouseEvents(clickThrough, { forward: true });
+    w.on("page-title-updated", (e) => e.preventDefault());
+  }
   w.setContentProtection(true);
   load(w, name);
-  w.once("ready-to-show", () => w.showInactive());
+  w.once("ready-to-show", () => {
+    if (!separateTranscript) w.showInactive();
+  });
+  if (separateTranscript) {
+    w.on("close", (e) => {
+      if (!quitting) { e.preventDefault(); w.hide(); }
+    });
+  }
   // Replay the last status after a renderer (re)load.
   w.webContents.on("did-finish-load", () => {
     w.webContents.setZoomFactor(win.zoom);
@@ -163,15 +192,18 @@ export function createOverlay(name: OverlayName, replay: (w: BrowserWindow) => v
 
 // ---------- in-call comfort: presets, click-through, zoom ----------
 
-let clickThrough = false;
+let clickThrough = isMac;
+let quitting = false;
+app.on("before-quit", () => { quitting = true; });
 
 export function sendUi(w: BrowserWindow | undefined, m?: UiMessage): void {
-  w?.webContents.send("ui", m ?? { kind: "mode", mini: win.preset === "camera", clickThrough });
+  w?.webContents.send("ui", m ?? { kind: "mode", mini: win.preset === "camera" && (!isMac || w === overlays.hints), clickThrough: clickThrough && (!isMac || w === overlays.hints), hud: isMac && w === overlays.hints, separateTranscript: isMac && w === overlays.transcript });
 }
 
 export function togglePreset(): void {
   win.preset = win.preset === "camera" ? "normal" : "camera";
   for (const [name, w] of Object.entries(overlays) as [OverlayName, BrowserWindow][]) {
+    if (isMac && name === "transcript") continue;
     w.setMinimumSize(320, win.preset === "camera" && name === "hints" ? 120 : 260);
     w.setBounds(boundsFor(name, win.preset));
     sendUi(w);
@@ -182,6 +214,7 @@ export function togglePreset(): void {
 export function toggleClickThrough(): void {
   clickThrough = !clickThrough;
   for (const w of Object.values(overlays)) {
+    if (isMac && w === overlays.transcript) continue;
     w.setIgnoreMouseEvents(clickThrough, { forward: true });
     sendUi(w);
   }
@@ -216,7 +249,8 @@ function openUtility(name: "settings" | "calls" | "ready", page: string, size: {
     skipTaskbar: true,
     minimizable: false,
     titleBarStyle: "hidden",
-    titleBarOverlay: titleBar(),
+    titleBarOverlay: isMac ? false : titleBar(),
+    trafficLightPosition: isMac ? { x: 14, y: 13 } : undefined,
     icon: windowIcon(),
     show: false,
     webPreferences: webPreferences(),
@@ -225,6 +259,7 @@ function openUtility(name: "settings" | "calls" | "ready", page: string, size: {
   w.setContentProtection(true);
   load(w, page, section);
   w.on("closed", () => (wins[name] = null));
+  wins[name] = w;
 }
 
 /** `section`: the Settings section to show ("guide" is the in-app guide). */
@@ -238,7 +273,7 @@ export function openCalls(): void {
 
 /** Hides both overlays if any is visible, otherwise shows both. */
 export function toggleWindows(): void {
-  const all = Object.values(overlays);
+  const all = Object.values(overlays).filter((w) => !isMac || w === overlays.hints);
   const anyVisible = all.some((w) => w.isVisible());
   for (const w of all) {
     if (anyVisible) w.hide();
@@ -250,3 +285,9 @@ export function openReady(): void {
   openUtility("ready", "ready", { width: 600, height: 680, minWidth: 480, minHeight: 420 }, "Проверка готовности");
 }
 
+
+/** The Mac transcript is a separate, focusable window; keep its history while hidden. */
+export function openTranscript(): void {
+  const w = overlays.transcript;
+  if (w) { w.show(); w.focus(); }
+}

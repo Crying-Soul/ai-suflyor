@@ -53,3 +53,7 @@ body.replay .block, body.replay .tr, body.replay .turn { animation: none !import
 
 /* Click-through: the window ignores the mouse until Ctrl+Alt+X again; the bar says so. */
 body.through #bar .title::after { content: ", насквозь"; color: var(--color-accent-2); font-weight: 400; }
+
+/* The Mac transcript is an ordinary window opened separately from the HUD. */
+body.separate-transcript #bar { padding-left: 76px; }
+body.separate-transcript #btn-hide { display: none; }

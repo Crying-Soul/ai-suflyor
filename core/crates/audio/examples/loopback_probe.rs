@@ -1,9 +1,12 @@
 //! Prints the default render device mix format and records N seconds of loopback
 //! in that native format (no autoconvert) to the given WAV.
 //! cargo run --release -p audio --example loopback_probe -- out.wav 12
+#[cfg(windows)]
 use std::collections::VecDeque;
+#[cfg(windows)]
 use wasapi::*;
 
+#[cfg(windows)]
 fn main() -> anyhow::Result<()> {
     let a: Vec<String> = std::env::args().collect();
     let secs: f32 = a.get(2).and_then(|s| s.parse().ok()).unwrap_or(10.0);
@@ -54,4 +57,9 @@ fn main() -> anyhow::Result<()> {
         t.elapsed().as_secs_f32()
     );
     Ok(())
+}
+
+#[cfg(not(windows))]
+fn main() -> anyhow::Result<()> {
+    anyhow::bail!("This WASAPI diagnostic is available on Windows only")
 }

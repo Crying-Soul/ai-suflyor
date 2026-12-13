@@ -2,7 +2,8 @@
 // Anthropic key and the key of the OpenAI-compatible provider (`llm.backend` = "openai"). The core never
 // reads them from the file: it gets them in its environment and with `reload_llm`.
 import { safeStorage } from "electron";
-import { readRaw, writeConfig } from "./config";
+import path from "node:path";
+import { isMac, readRaw, rootDir, writeConfig } from "./config";
 import { dotted } from "../shared/dotted";
 
 interface Secret {
@@ -70,6 +71,10 @@ export function encryptStoredKey(): void {
 /** The environment the core runs with: the keys there are. */
 export function coreEnv(): NodeJS.ProcessEnv {
   const env = { ...process.env };
+  if (isMac) {
+    env.SUFLYOR_RESOURCE_DIR = rootDir();
+    env.PATH = [env.PATH, "/opt/homebrew/bin", "/usr/local/bin"].filter(Boolean).join(path.delimiter);
+  }
   for (const s of SECRETS) {
     const key = read(s);
     if (key) env[s.env] = key;

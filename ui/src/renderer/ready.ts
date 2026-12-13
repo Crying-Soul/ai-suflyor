@@ -138,6 +138,8 @@ function action(item: ReadyItem): HTMLElement {
       return claude(item);
     case "audio":
       return el("div", { className: "act" }, el("div", { className: "row" }, small("Настройки звука", () => api.openSettings("audio"), "btn small")));
+    case "microphone":
+      return el("div", { className: "act" }, small("Разрешить микрофон", () => void api.ready.requestMicrophone(), "btn small"));
     case "core":
       return el("div", { className: "act" }, el("div", { className: "row" }, small("Перезапустить ядро", () => api.ready.restartCore(), "btn small"), small("Открыть логи", () => api.ready.openLogs())));
   }

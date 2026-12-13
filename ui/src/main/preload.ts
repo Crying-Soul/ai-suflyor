@@ -2,6 +2,7 @@ import { contextBridge, ipcRenderer, webUtils } from "electron";
 import type { CoreEvent, RendererApi, UiMessage } from "../shared/protocol";
 
 const api: RendererApi = {
+  isMac: process.platform === "darwin",
   send: (cmd) => ipcRenderer.send("core-cmd", cmd),
   onEvent: (cb) => {
     ipcRenderer.on("core-event", (_e, ev: CoreEvent) => cb(ev));
@@ -49,6 +50,7 @@ const api: RendererApi = {
     getModel: (id) => ipcRenderer.send("ready:model", id),
     openLogs: () => ipcRenderer.send("ready:logs"),
     restartCore: () => ipcRenderer.send("core:restart"),
+    requestMicrophone: () => ipcRenderer.invoke("permissions:microphone"),
     onChange: (cb) => {
       ipcRenderer.on("ready:changed", (_e, items) => cb(items));
     },

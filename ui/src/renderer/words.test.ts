@@ -19,6 +19,8 @@ test("core_down: restarting, or given up", () => {
 
 test("labels of keys, STT and model", () => {
   assert.equal(keyLabel("CommandOrControl+Alt+PageUp"), "Ctrl+Alt+PageUp");
+  assert.equal(keyLabel("CommandOrControl+Alt+Q", true), "⌘+⌥+Q");
+  assert.equal(keyLabel("Control+Alt+Q", true), "⌃+⌥+Q");
   assert.equal(sttLabel({ state: "ready", gpu: true }), "готово, GPU");
   assert.equal(sttLabel({ state: "ready", gpu: false }), "готово, CPU");
   assert.equal(modelLabel({ model: "claude-sonnet-5-5" } as Status), "sonnet 5.5");

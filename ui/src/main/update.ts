@@ -5,7 +5,9 @@ import { autoUpdater } from "electron-updater";
 import type { UpdateState } from "../shared/protocol";
 import { isPackaged } from "./config";
 
-let state: UpdateState = { state: isPackaged ? "idle" : "dev", version: app.getVersion() };
+export const updatesSupported = process.platform === "win32";
+const canUpdate = isPackaged && updatesSupported;
+let state: UpdateState = { state: canUpdate ? "idle" : "dev", version: app.getVersion() };
 let notify: (s: UpdateState) => void = () => undefined;
 
 function set(patch: Partial<UpdateState>): void {
@@ -14,6 +16,7 @@ function set(patch: Partial<UpdateState>): void {
 }
 
 export function initUpdates(onChange: (s: UpdateState) => void): void {
+  if (!canUpdate) return;
   notify = onChange;
   autoUpdater.autoDownload = false;
   autoUpdater.autoInstallOnAppQuit = true;
@@ -29,15 +32,16 @@ export const updateState = (): UpdateState => state;
 
 // The promises also reject on failure; the `error` event above already reports it.
 export function check(): void {
-  if (isPackaged) autoUpdater.checkForUpdates().catch(() => undefined);
+  if (canUpdate) autoUpdater.checkForUpdates().catch(() => undefined);
 }
 
 export function download(): void {
-  autoUpdater.downloadUpdate().catch(() => undefined);
+  if (canUpdate) autoUpdater.downloadUpdate().catch(() => undefined);
 }
 
 /** `stopCore` first: the installer cannot replace suflyor-core.exe while it runs. */
 export async function install(stopCore: () => Promise<void>): Promise<void> {
+  if (!canUpdate) return;
   await stopCore();
   autoUpdater.quitAndInstall(true, true);
 }
