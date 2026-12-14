@@ -49,7 +49,11 @@ export async function checkProtection(runCore: RunCore, emit: (e: CoreEvent) => 
 
 /** Captures the display with the overlays the way other apps do, so the user sees they are absent. */
 async function privacyTest(runCore: RunCore): Promise<PrivacyReport> {
-  for (const w of Object.values(overlays)) if (!w.isVisible()) w.showInactive();
+  for (const w of Object.values(overlays)) {
+    // On Mac the transcript is a separate window. Never reveal it for a HUD test.
+    if (process.platform === "darwin" && w === overlays.transcript) continue;
+    if (!w.isVisible()) w.showInactive();
+  }
   await new Promise((r) => setTimeout(r, 300));
   const anchor = overlays.hints ?? overlays.transcript;
   const display = anchor ? screen.getDisplayMatching(anchor.getBounds()) : screen.getPrimaryDisplay();

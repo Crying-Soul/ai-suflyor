@@ -234,7 +234,7 @@ app.on("web-contents-created", (_e, wc) => {
   }
 });
 
-app.whenReady().then(() => {
+app.whenReady().then(async () => {
   // macOS routes standard editing shortcuts through the application menu.
   if (process.platform === "darwin") {
     // AeroSpace treats borderless accessory windows as unmanaged popups, so
@@ -303,12 +303,19 @@ app.whenReady().then(() => {
   if (branding.takeStartError()) openSettings("brand");
   registerHotkeys();
   encryptStoredKey();
+  // On first launch the permission prompt can outlive the initial readiness
+  // check. Wait for the decision before choosing between setup and the HUD.
+  if (process.platform === "darwin") {
+    try {
+      await systemPreferences.askForMediaAccess("microphone");
+    } catch (e) {
+      console.warn(`[permissions] microphone: ${e}`);
+    }
+    if (quitting) return;
+  }
   // The core reads the migrated profile, so it starts after the migration.
   resolveDataDir()
     .then(migrateContext)
-    .then(async () => {
-      if (process.platform === "darwin") await systemPreferences.askForMediaAccess("microphone");
-    })
     .finally(() => core.start());
   // A fresh install has no model and no Claude: «Проверка готовности» alone first, the overlays after it.
   void readyItems().then((items) => {

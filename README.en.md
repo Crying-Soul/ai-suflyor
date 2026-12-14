@@ -59,7 +59,7 @@ Suflyor checks for updates by itself. Check manually in «Справка» (Help
 
 ### macOS, Apple Silicon
 
-The initial macOS version supports Apple Silicon and macOS 14.2+. Install Xcode Command Line Tools, Rust stable, and Node.js 24.
+The initial macOS version supports Apple Silicon and macOS 14.2+. Building it requires Xcode Command Line Tools, CMake, Rust stable, and Node.js 24.
 
 ```bash
 xcode-select --install
@@ -70,13 +70,15 @@ cd ui && npm ci && npm start
 
 On Mac, hints appear as translucent text above the workspace, including AeroSpace. Clicks pass through by default. `⌘⌥X` enables moving and interacting with the hints; press it again to restore click-through. `⌘⌥H` hides or shows the hints. Open the transcript separately from the menu-bar icon.
 
-At first launch, grant the requested microphone and system-audio permissions, then download a model in the readiness check. The first `.app` and `.dmg` builds have no developer certificate, and macOS updates are installed manually for now.
+Automatic answers respond to questions from the other participant over system audio. Press `⌘⌥Space` to ask manually. To check the recognized text, open «Транскрипт» from the menu bar.
+
+At first launch, grant the requested microphone and system-audio permissions, then download a model in the readiness check. The first `.app` and `.dmg` builds have no developer certificate, and macOS updates are installed manually for now. After an update macOS may ask again for permission to access the saved key in Keychain.
 
 ### Free, no API key
 
 Install [Ollama](https://ollama.com) and run `ollama pull qwen3:14b`. The model is ~9 GB and wants a GPU with 12 GB or more; on a weaker PC use `qwen3:4b`. In the readiness check, open the «Бесплатно и другие» (free and others) tab and click «Подключить Ollama». With a local model nothing leaves your computer.
 
-Paid models (Claude, GPT-5) answer better, but a free one is enough for the first call.
+You can use a local model for the first call. Connect Claude or GPT separately in the answer settings.
 
 ## Questions
 
@@ -90,7 +92,7 @@ Paid models (Claude, GPT-5) answer better, but a free one is enough for the firs
 
 **Where does my data go?** Audio, transcripts, notes and summaries stay on your PC (`Documents\Suflyor` by default). Only the question with the call context and, on a hotkey, a window snapshot go to the model. With Ollama or LM Studio nothing leaves your computer. API keys are encrypted using OS storage: DPAPI on Windows and Keychain on macOS.
 
-**Which model should I pick?** Best quality: Claude Sonnet or Opus, GPT-5. Fast hints: Claude Haiku, GPT-4.1 mini, Gemini Flash, deepseek-chat. Reasoning models (deepseek-reasoner, the o-series) answer noticeably later, which hurts in a live call.
+**Which model should I pick?** Try Claude Sonnet, Opus or GPT for full answers. For quick hints, try Claude Haiku, GPT-6 Luna, Gemini Flash or deepseek-chat. Turn off «Сначала быстрая подсказка» to send a single request for each question.
 
 No answer found? Ask in [Discussions](https://github.com/Crying-Soul/ai-suflyor/discussions) or [report a bug](https://github.com/Crying-Soul/ai-suflyor/issues/new/choose). Attach the log: Settings → Debug → «Открыть папку логов».
 
