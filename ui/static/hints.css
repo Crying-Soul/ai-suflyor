@@ -133,7 +133,7 @@ body.hud .chip { color: #fff; }
 body.hud .chip::before { display: none; }
 body.hud #turns { scrollbar-width: none; padding: 0; }
 body.hud.through #turns { overflow: hidden; }
-body.hud .turn:not(.shown), body.hud .turn .q, body.hud .shot, body.hud .turn .refine { display: none; }
+body.hud .turn:not(.shown), body.hud .turn .q, body.hud .shot, body.hud .turn.current .refine { display: none; }
 body.hud .turn.shown { display: grid; padding: 0; margin: 0; border: 0; background: transparent; box-shadow: none; gap: 10px; }
 body.hud .turn.shown > :not(.q) { margin-left: 0; }
 body.hud .turn.shown .quick { color: #fff; font: 600 21px/1.4 var(--font-body); }

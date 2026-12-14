@@ -194,7 +194,11 @@ export function createOverlay(name: OverlayName, replay: (w: BrowserWindow) => v
 
 let clickThrough = isMac;
 let quitting = false;
-app.on("before-quit", () => { quitting = true; });
+app.on("before-quit", () => {
+  quitting = true;
+  // The HUD has no close button during use, but must let app.quit close it.
+  if (isMac) overlays.hints?.setClosable(true);
+});
 
 export function sendUi(w: BrowserWindow | undefined, m?: UiMessage): void {
   w?.webContents.send("ui", m ?? { kind: "mode", mini: win.preset === "camera" && (!isMac || w === overlays.hints), clickThrough: clickThrough && (!isMac || w === overlays.hints), hud: isMac && w === overlays.hints, separateTranscript: isMac && w === overlays.transcript });
