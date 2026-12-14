@@ -5,7 +5,7 @@ edition.workspace = true
 build = "../../build/ort.rs"
 
 [dependencies]
-ort = "2.0.0-rc.10"
+ort = "2.0.0-rc.15"
 rustfft = "6.2.0"
 anyhow.workspace = true
 
