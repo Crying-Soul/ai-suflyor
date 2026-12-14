@@ -6,6 +6,7 @@ export const DEFAULT_HOTKEYS: Hotkeys = {
   ask: "CommandOrControl+Alt+Space",
   screenshotAsk: "CommandOrControl+Alt+S",
   toggleWindow: "CommandOrControl+Alt+H",
+  openSettings: "CommandOrControl+Alt+,",
   toggleAuto: "CommandOrControl+Alt+A",
   clickThrough: "CommandOrControl+Alt+X",
   cameraMode: "CommandOrControl+Alt+M",

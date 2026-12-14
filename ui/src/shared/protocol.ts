@@ -238,6 +238,7 @@ export type HotkeyAction =
   | "ask"
   | "screenshotAsk"
   | "toggleWindow"
+  | "openSettings"
   | "toggleAuto"
   | "clickThrough"
   | "cameraMode"

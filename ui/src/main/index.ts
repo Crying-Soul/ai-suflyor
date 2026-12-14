@@ -84,6 +84,7 @@ const actions: Record<HotkeyAction, () => void> = {
     core.send({ cmd: "ask", screenshot: true });
   },
   toggleWindow: () => toggleWindows(),
+  openSettings: () => openSettings(),
   toggleAuto: () => core.send({ cmd: "set", auto: !(lastStatus?.auto ?? true) }),
   clickThrough: () => toggleClickThrough(),
   cameraMode: () => togglePreset(),
@@ -110,6 +111,7 @@ function registerHotkeys(): void {
   for (const w of Object.values(overlays)) sendUi(w, { kind: "hotkeys" });
   failedHotkeys = [];
   for (const k of Object.keys(actions) as HotkeyAction[]) {
+    if (k === "openSettings" && process.platform !== "darwin") continue;
     try {
       if (globalShortcut.register(hotkeys[k], actions[k])) continue;
       console.warn(`[hotkey] failed to register ${hotkeys[k]}`);
@@ -207,11 +209,16 @@ if (branding.handOver()) app.exit(0);
 else if (!app.requestSingleInstanceLock()) app.exit(0);
 app.on("second-instance", () => {
   if (process.platform === "darwin") {
-    if (overlays.hints) overlays.hints.showInactive();
-    else openReady();
+    openSettings();
   } else {
     for (const w of Object.values(overlays)) w.showInactive();
   }
+});
+
+// Reopening an accessory app from Finder should provide a way to configure
+// it even if the status item is hidden by a crowded menu bar.
+app.on("activate", () => {
+  if (process.platform === "darwin" && (overlays.hints || wins.ready)) openSettings();
 });
 
 // Pages never navigate: a file dropped on a window would load with the preload and its `api`.
@@ -303,6 +310,7 @@ app.whenReady().then(async () => {
   if (branding.takeStartError()) openSettings("brand");
   registerHotkeys();
   encryptStoredKey();
+  if (process.platform === "darwin" && process.argv.includes("--settings")) openSettings();
   // On first launch the permission prompt can outlive the initial readiness
   // check. Wait for the decision before choosing between setup and the HUD.
   if (process.platform === "darwin") {

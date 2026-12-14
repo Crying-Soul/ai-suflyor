@@ -233,6 +233,11 @@ export function zoom(delta: number): void {
 /** Brings back a normal window, minimized too (Win+D): with no taskbar button the tray is the only way back. */
 function raise(w: BrowserWindow): void {
   if (w.isMinimized()) w.restore();
+  if (isMac) {
+    if (!onScreen(w.getBounds())) w.center();
+    app.focus({ steal: true });
+    w.show();
+  }
   w.focus();
 }
 
@@ -259,7 +264,7 @@ function openUtility(name: "settings" | "calls" | "ready", page: string, size: {
     show: false,
     webPreferences: webPreferences(),
   });
-  w.once("ready-to-show", () => w.show());
+  w.once("ready-to-show", () => isMac ? raise(w) : w.show());
   w.setContentProtection(true);
   load(w, page, section);
   w.on("closed", () => (wins[name] = null));

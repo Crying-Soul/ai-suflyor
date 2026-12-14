@@ -59,5 +59,6 @@ export function createTray(a: TrayActions): void {
       { label: "Выход", click: a.quit },
     ]),
   );
-  tray.on("click", a.toggleWindows);
+  // On macOS a click opens the native menu. It must not also hide the HUD.
+  if (process.platform !== "darwin") tray.on("click", a.toggleWindows);
 }

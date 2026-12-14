@@ -70,6 +70,8 @@ cd ui && npm ci && npm start
 
 On Mac, hints appear as translucent text above the workspace, including AeroSpace. Clicks pass through by default. `⌘⌥X` enables moving and interacting with the hints; press it again to restore click-through. `⌘⌥H` hides or shows the hints. Open the transcript separately from the menu-bar icon.
 
+Press `⌘⌥,` (Command + Option + comma) or reopen a running Suflyor in Finder to open Settings. You can also press `⌘⌥X` to reveal the «Настройки» button on the hints panel.
+
 Automatic answers respond to questions from the other participant over system audio. Press `⌘⌥Space` to ask manually. To check the recognized text, open «Транскрипт» from the menu bar.
 
 At first launch, grant the requested microphone and system-audio permissions, then download a model in the readiness check. The first `.app` and `.dmg` builds have no developer certificate, and macOS updates are installed manually for now. After an update macOS may ask again for permission to access the saved key in Keychain.

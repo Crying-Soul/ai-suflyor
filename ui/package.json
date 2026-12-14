@@ -92,6 +92,7 @@
       "icon": "build/icon-mac.png",
       "identity": "-",
       "extendInfo": {
+        "LSUIElement": true,
         "NSMicrophoneUsageDescription": "Suflyor transcribes your microphone separately from the other participants.",
         "NSAudioCaptureUsageDescription": "Suflyor captures system audio to transcribe the other participants.",
         "NSScreenCaptureUsageDescription": "Suflyor captures a selected work window when you request an answer about its contents."

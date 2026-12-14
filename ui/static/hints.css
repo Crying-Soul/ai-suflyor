@@ -127,6 +127,7 @@ body.hud { background: transparent; color: rgb(255 255 255 / 90%); font-size: 19
 body.hud #app { background: transparent; border: 0; padding: 10px 18px; }
 body.hud #bar { border-radius: 10px; padding: 0 10px; background: #161618ba; }
 body.hud #bar .title { color: #fff; }
+body.hud #bar button { color: #fff; }
 body.hud.through #bar, body.hud footer, body.hud .wait, body.hud .nav, body.hud .state button, body.hud #latency, body.hud .talk { display: none; }
 body.hud .state { min-height: 20px; font-size: 12px; opacity: .8; }
 body.hud .chip { color: #fff; }

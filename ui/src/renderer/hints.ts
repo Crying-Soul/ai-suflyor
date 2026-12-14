@@ -519,6 +519,10 @@ api.onEvent((e: CoreEvent) => {
 });
 
 $("btn-help").onclick = () => api.openSettings("guide");
+if (api.isMac) {
+  $("btn-settings").hidden = false;
+  $("btn-hide").dataset.label = "Скрыть подсказку";
+}
 modelBtn.onclick = () => api.send({ cmd: "toggle_model" });
 setPhase("idle");
 renderNav();
