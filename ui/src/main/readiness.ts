@@ -11,6 +11,8 @@ export interface Facts {
   llmReady: boolean;
   claudeCodeOk: boolean;
   nvidia: boolean;
+  metal?: boolean;
+  microphoneAccess?: string;
   cudaInstalled: boolean;
   status: Status | null;
 }
@@ -26,10 +28,11 @@ export function check(f: Facts): ReadyItem[] {
   items.push({
     id: "whisper",
     level: "required",
-    ok: f.modelExists,
+    ok: f.modelExists && f.status?.stt.state !== "error",
     title: "Модель распознавания речи",
     why: "Whisper превращает речь в текст прямо на этом компьютере. Скачивается один раз.",
-    model: recommendedModel(f.nvidia),
+    model: recommendedModel(f.nvidia || f.metal === true),
+    problem: f.status?.stt.state === "error" ? f.status.stt.message : undefined,
   });
   if (f.nvidia) {
     items.push({
@@ -51,6 +54,9 @@ export function check(f: Facts): ReadyItem[] {
     problem: claudeOk ? undefined : problem,
     backend: f.backend,
   });
+  if (f.microphoneAccess && f.microphoneAccess !== "granted") {
+    items.push({ id: "microphone", level: "required", ok: false, title: "Доступ к микрофону", why: "Разрешите Суфлёру использовать микрофон в настройках macOS.", problem: f.microphoneAccess === "not-determined" ? "Доступ ещё не запрошен." : "Доступ к микрофону ограничен системой." });
+  }
   const failed = (["me", "them"] as const).filter((s) => f.status?.[s].state === "error");
   if (f.status) {
     items.push({

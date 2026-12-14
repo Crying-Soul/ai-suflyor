@@ -20,3 +20,12 @@ test("two actions on one key are reported both ways", () => {
   assert.deepEqual(d.get("translate"), ["ask"]);
   assert.ok(!d.has("zoomIn"));
 });
+
+test("macOS preserves physical Control and Command as distinct keys", () => {
+  assert.equal(accelerator(press("KeyQ", { ctrl: true, alt: true }), true), "Control+Alt+Q");
+  assert.equal(accelerator(press("KeyQ", { meta: true, alt: true }), true), "Alt+Command+Q");
+  const keys = { ask: "CommandOrControl+Alt+Q", translate: "Alt+Command+Q", copyAnswer: "Control+Alt+Q" };
+  const collisions = duplicates(keys, true);
+  assert.deepEqual(collisions.get("ask"), ["translate"]);
+  assert.equal(collisions.has("copyAnswer"), false);
+});

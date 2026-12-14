@@ -16,7 +16,8 @@
     "core": "cargo build --profile dist --manifest-path ../core/Cargo.toml",
     "start": "npm run build && electron .",
     "dist": "npm run core && node scripts/build.mjs --dist && electron-builder --win nsis --publish never",
-    "release": "npm run core && node scripts/build.mjs --dist && electron-builder --win nsis --publish always"
+    "release": "npm run core && node scripts/build.mjs --dist && electron-builder --win nsis --publish always",
+    "dist:mac": "bash ../scripts/get-whisper-macos.sh && MACOSX_DEPLOYMENT_TARGET=14.2 npm run core && node scripts/build.mjs --dist && electron-builder --mac dmg --arm64 --publish never"
   },
   "devDependencies": {
     "@biomejs/biome": "^2.6.10",
@@ -41,47 +42,77 @@
     ],
     "extraResources": [
       {
-        "from": "../core/target/dist/suflyor-core.exe",
-        "to": "suflyor-core.exe"
-      },
-      {
         "from": "../models/silero_vad.onnx",
         "to": "models/silero_vad.onnx"
-      },
-      {
-        "from": "../whisper",
-        "to": "whisper",
-        "filter": [
-          "whisper.dll",
-          "ggml.dll",
-          "ggml-base.dll",
-          "ggml-cpu-*.dll"
-        ]
-      },
-      {
-        "from": "C:/Windows/System32/vcruntime140.dll",
-        "to": "vcruntime140.dll"
-      },
-      {
-        "from": "C:/Windows/System32/vcruntime140_1.dll",
-        "to": "vcruntime140_1.dll"
-      },
-      {
-        "from": "C:/Windows/System32/msvcp140.dll",
-        "to": "msvcp140.dll"
-      },
-      {
-        "from": "C:/Windows/System32/msvcp140_1.dll",
-        "to": "msvcp140_1.dll"
-      },
-      {
-        "from": "C:/Windows/System32/vcomp140.dll",
-        "to": "whisper/vcomp140.dll"
       }
     ],
     "win": {
       "target": "nsis",
-      "icon": "build/icon.ico"
+      "icon": "build/icon.ico",
+      "extraResources": [
+        {
+          "from": "../core/target/dist/suflyor-core.exe",
+          "to": "suflyor-core.exe"
+        },
+        {
+          "from": "../whisper",
+          "to": "whisper",
+          "filter": [
+            "whisper.dll",
+            "ggml.dll",
+            "ggml-base.dll",
+            "ggml-cpu-*.dll"
+          ]
+        },
+        {
+          "from": "C:/Windows/System32/vcruntime140.dll",
+          "to": "vcruntime140.dll"
+        },
+        {
+          "from": "C:/Windows/System32/vcruntime140_1.dll",
+          "to": "vcruntime140_1.dll"
+        },
+        {
+          "from": "C:/Windows/System32/msvcp140.dll",
+          "to": "msvcp140.dll"
+        },
+        {
+          "from": "C:/Windows/System32/msvcp140_1.dll",
+          "to": "msvcp140_1.dll"
+        },
+        {
+          "from": "C:/Windows/System32/vcomp140.dll",
+          "to": "whisper/vcomp140.dll"
+        }
+      ]
+    },
+    "mac": {
+      "target": "dmg",
+      "category": "public.app-category.productivity",
+      "icon": "build/icon-mac.png",
+      "identity": "-",
+      "extendInfo": {
+        "LSUIElement": true,
+        "NSMicrophoneUsageDescription": "Suflyor transcribes your microphone separately from the other participants.",
+        "NSAudioCaptureUsageDescription": "Suflyor captures system audio to transcribe the other participants.",
+        "NSScreenCaptureUsageDescription": "Suflyor captures a selected work window when you request an answer about its contents."
+      },
+      "extraResources": [
+        {
+          "from": "../core/target/dist/suflyor-core",
+          "to": "suflyor-core"
+        },
+        {
+          "from": "../whisper",
+          "to": "whisper",
+          "filter": [
+            "*.dylib"
+          ]
+        }
+      ],
+      "minimumSystemVersion": "14.2",
+      "entitlements": "build/entitlements.mac.plist",
+      "entitlementsInherit": "build/entitlements.mac.plist"
     },
     "electronLanguages": [
       "ru",
@@ -95,10 +126,14 @@
     },
     "nsis": {
       "artifactName": "Suflyor-Setup-${version}.${ext}"
+    },
+    "dmg": {
+      "artifactName": "Suflyor-${version}-${arch}.${ext}"
     }
   },
   "allowScripts": {
-    "esbuild@0.28.2": true
+    "esbuild@0.28.2": true,
+    "electron@45.6.0": true
   },
   "overrides": {
     "minimatch@^9": "^11.0.1",

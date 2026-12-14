@@ -236,7 +236,7 @@ fn is_bad_request(e: &anyhow::Error) -> bool {
 fn extras(provider: &str, model: &str, effort: &str) -> Option<Value> {
     match provider {
         // Only the reasoning families take `reasoning_effort`; older chat models reject it.
-        "openai" if model.starts_with("gpt-5") || model.starts_with('o') => Some(json!({"reasoning_effort": effort})),
+        "openai" if model.starts_with("gpt-5") || model.starts_with("gpt-6") || model.starts_with('o') => Some(json!({"reasoning_effort": effort})),
         // Normalised across its models; price of the turn in the usage chunk.
         "openrouter" => Some(json!({"reasoning": {"effort": effort}, "usage": {"include": true}})),
         "qwen" => Some(json!({"enable_thinking": false})),
@@ -481,6 +481,7 @@ mod tests {
         let b = s("qwen").body("qwen-plus");
         assert_eq!((b["max_tokens"].as_u64(), b["enable_thinking"].as_bool()), (Some(100), Some(false)));
         assert!(s("gigachat").body("GigaChat-2-Max").get("stream_options").is_none());
+        assert_eq!(s("openai").body("gpt-6.1-terra")["reasoning_effort"], "low");
         assert_eq!(s("glm").body("glm-4.6")["thinking"]["type"], "disabled");
         assert_eq!(s("glm-coding").body("glm-5.3")["thinking"]["type"], "disabled");
         assert_eq!(s("ollama").url, "http://localhost:11434/v1/chat/completions");

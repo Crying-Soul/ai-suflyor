@@ -1,27 +1,38 @@
-//! WASAPI capture: microphone, system loopback, or per-process loopback.
+//! Audio capture for microphone and system audio sources.
 //!
 //! Every stream is captured at the device's native rate and channel count, then
 //! downmixed and resampled (rubato) to 16 kHz mono f32, and delivered through a
 //! lock-free ring buffer, so the capture thread never blocks on the consumer.
 
+#[cfg(windows)]
 use std::collections::VecDeque;
+#[cfg(target_os = "macos")]
+use std::ffi::CStr;
+#[cfg(windows)]
 use std::ffi::OsStr;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::thread::JoinHandle;
-use std::time::{Duration, Instant};
+use std::time::Duration;
+#[cfg(windows)]
+use std::time::Instant;
 
 use anyhow::{Context, Result, anyhow, bail};
-use tracing::{debug, error, info, warn};
+#[cfg(windows)]
+use tracing::warn;
+use tracing::{debug, error, info};
+#[cfg(windows)]
 use wasapi::{AudioClient, Direction, SampleType, StreamMode, WaveFormat};
 
 pub const SAMPLE_RATE: u32 = 16_000;
 /// Ring buffer capacity: 10 s of audio. The consumer drains every ~20 ms.
 const RING_CAPACITY: usize = SAMPLE_RATE as usize * 10;
 /// Loopback delivers no packets while nothing plays; pad silence once the gap exceeds this.
+#[cfg(windows)]
 const GAP_FILL_THRESHOLD: usize = SAMPLE_RATE as usize / 10;
 /// A longer gap is not silence but a stalled thread (sleep, hibernation): the capture restarts
 /// on a fresh timeline instead of padding hours of zeros.
+#[cfg(windows)]
 const MAX_GAP: usize = SAMPLE_RATE as usize * 2;
 
 #[derive(Debug, Clone)]
@@ -30,7 +41,7 @@ pub enum Source {
     Mic { device: Option<String> },
     /// Everything played on the default render device.
     SystemLoopback,
-    /// Audio of one process tree (Windows 10 2004+), e.g. "chrome.exe".
+    /// Audio of one process tree on Windows 10 2004+, e.g. "chrome.exe".
     Process { name: String },
 }
 
@@ -101,11 +112,15 @@ pub fn start(source: Source, name: &str) -> Result<Capture> {
         })?
     };
 
-    let description = ready_rx.recv_timeout(Duration::from_secs(10)).map_err(|_| anyhow!("capture {name}: timed out starting"))??;
+    // macOS may show a first-use microphone permission prompt before CoreAudio
+    // starts the stream. Keep the caller waiting long enough for that deliberate
+    // user action instead of reporting a false startup failure after 10 seconds.
+    let description = ready_rx.recv_timeout(Duration::from_secs(60)).map_err(|_| anyhow!("capture {name}: timed out starting"))??;
     info!("capture {name}: {description}");
     Ok(Capture { consumer, description, stop, failed, error, thread: Some(thread) })
 }
 
+#[cfg(windows)]
 fn capture_thread(source: &Source, mut producer: rtrb::Producer<f32>, stop: &AtomicBool, ready: &std::sync::mpsc::SyncSender<Result<String>>) -> Result<()> {
     wasapi::initialize_mta().ok().context("CoInitializeEx")?;
     set_pro_audio_priority();
@@ -221,6 +236,278 @@ fn capture_thread(source: &Source, mut producer: rtrb::Producer<f32>, stop: &Ato
     Ok(())
 }
 
+/// macOS does not offer WASAPI-style loopback on an ordinary output device.
+/// System capture therefore uses a loopback input exposed by BlackHole, Loopback,
+/// Soundflower, or another CoreAudio virtual device. The user configures that
+/// device as the system-output route in Audio MIDI Setup.
+#[cfg(target_os = "macos")]
+fn capture_thread(source: &Source, producer: rtrb::Producer<f32>, stop: &AtomicBool, ready: &std::sync::mpsc::SyncSender<Result<String>>) -> Result<()> {
+    use cpal::traits::{DeviceTrait, StreamTrait};
+
+    if matches!(source, Source::SystemLoopback) {
+        return capture_macos_system_loopback(producer, stop, ready);
+    }
+    let host = cpal::default_host();
+    let (device, description) = open_macos_input(&host, source)?;
+    let config = device.default_input_config().context("read input configuration")?;
+    let channels = usize::from(config.channels());
+    if channels == 0 {
+        bail!("selected audio input has no channels");
+    }
+    let rate = config.sample_rate().0 as usize;
+    let stream_error = Arc::new(std::sync::Mutex::new(None));
+    let stream = build_macos_stream(&device, &config, producer, channels, rate, &stream_error)?;
+    stream.play().context("start input stream")?;
+    let _ = ready.try_send(Ok(format!("{description} [{rate} Hz, {channels} ch]")));
+
+    while !stop.load(Ordering::Relaxed) && stream_error.lock().unwrap().is_none() {
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    drop(stream);
+    let capture_error = stream_error.lock().unwrap().clone();
+    if let Some(error) = capture_error {
+        bail!("{error}");
+    }
+    Ok(())
+}
+
+#[cfg(target_os = "macos")]
+fn open_macos_input(host: &cpal::Host, source: &Source) -> Result<(cpal::Device, String)> {
+    use cpal::traits::{DeviceTrait, HostTrait};
+
+    match source {
+        Source::Mic { device } => {
+            let dev = match device.as_deref().filter(|name| !name.is_empty()) {
+                None => host.default_input_device().ok_or_else(|| anyhow!("no default microphone input device"))?,
+                Some(want) => find_macos_input(host, want)?,
+            };
+            let name = dev.name().context("read microphone name")?;
+            Ok((dev, format!("mic: {name}")))
+        }
+        Source::SystemLoopback => unreachable!("system loopback is handled before opening an input device"),
+        Source::Process { .. } => bail!("per-process audio capture is currently available only on Windows; use system capture on macOS"),
+    }
+}
+
+#[cfg(target_os = "macos")]
+fn find_macos_input(host: &cpal::Host, want: &str) -> Result<cpal::Device> {
+    use cpal::traits::{DeviceTrait, HostTrait};
+    let want = want.to_lowercase();
+    host.input_devices()
+        .context("enumerate input devices")?
+        .find(|device| device.name().is_ok_and(|name| name.to_lowercase().contains(&want)))
+        .ok_or_else(|| anyhow!("no input device matching {want:?}"))
+}
+
+#[cfg(target_os = "macos")]
+#[repr(C)]
+struct NativeLoopback {
+    _private: [u8; 0],
+}
+
+#[cfg(target_os = "macos")]
+type NativeLoopbackCallback = unsafe extern "C" fn(*const *const f32, u32, u32, u32, f64, *mut std::ffi::c_void);
+
+#[cfg(target_os = "macos")]
+unsafe extern "C" {
+    fn suflyor_loopback_create(
+        loopback: *mut *mut NativeLoopback,
+        sample_rate: *mut f64,
+        channels: *mut u32,
+        error: *mut std::ffi::c_char,
+        error_length: usize,
+    ) -> i32;
+    fn suflyor_loopback_start(
+        loopback: *mut NativeLoopback,
+        callback: NativeLoopbackCallback,
+        context: *mut std::ffi::c_void,
+        error: *mut std::ffi::c_char,
+        error_length: usize,
+    ) -> i32;
+    fn suflyor_loopback_destroy(loopback: *mut NativeLoopback);
+}
+
+#[cfg(target_os = "macos")]
+struct MacLoopbackSink {
+    producer: rtrb::Producer<f32>,
+    resampler: Downsampler,
+    mono: Vec<f32>,
+    output: Vec<f32>,
+    error: Arc<std::sync::Mutex<Option<String>>>,
+}
+
+#[cfg(target_os = "macos")]
+impl MacLoopbackSink {
+    fn push(&mut self, buffers: *const *const f32, buffer_count: u32, frames: u32, channels_per_buffer: u32) -> Result<()> {
+        if buffers.is_null() || buffer_count == 0 || channels_per_buffer == 0 {
+            bail!("Core Audio tap delivered an invalid audio buffer");
+        }
+        let samples_per_buffer = frames as usize * channels_per_buffer as usize;
+        for index in 0..buffer_count as usize {
+            if unsafe { *buffers.add(index) }.is_null() {
+                bail!("Core Audio tap delivered an invalid audio buffer");
+            }
+        }
+        let total_channels = buffer_count as usize * channels_per_buffer as usize;
+        for frame in 0..frames as usize {
+            let mut sum = 0.0;
+            for index in 0..buffer_count as usize {
+                let buffer = unsafe { std::slice::from_raw_parts(*buffers.add(index), samples_per_buffer) };
+                let offset = frame * channels_per_buffer as usize;
+                sum += buffer[offset..offset + channels_per_buffer as usize].iter().sum::<f32>();
+            }
+            self.mono.push(sum / total_channels as f32);
+        }
+        self.output.clear();
+        self.resampler.process(&mut self.mono, &mut self.output)?;
+        for &sample in &self.output {
+            if self.producer.push(sample).is_err() {
+                debug!("macOS audio ring buffer full, dropping samples");
+                break;
+            }
+        }
+        Ok(())
+    }
+}
+
+#[cfg(target_os = "macos")]
+unsafe extern "C" fn receive_macos_loopback(
+    buffers: *const *const f32,
+    buffer_count: u32,
+    frames: u32,
+    channels_per_buffer: u32,
+    _sample_rate: f64,
+    context: *mut std::ffi::c_void,
+) {
+    let sink = unsafe { &mut *context.cast::<MacLoopbackSink>() };
+    let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| sink.push(buffers, buffer_count, frames, channels_per_buffer)));
+    let message = match result {
+        Ok(Err(error)) => Some(format!("system audio processing failed: {error:#}")),
+        Err(_) => Some("system audio processing panicked".to_string()),
+        Ok(Ok(())) => None,
+    };
+    if let Some(message) = message {
+        *sink.error.lock().unwrap() = Some(message);
+    }
+}
+
+#[cfg(target_os = "macos")]
+fn capture_macos_system_loopback(producer: rtrb::Producer<f32>, stop: &AtomicBool, ready: &std::sync::mpsc::SyncSender<Result<String>>) -> Result<()> {
+    let mut loopback = std::ptr::null_mut();
+    let mut rate = 0.0;
+    let mut channels = 0;
+    let mut error = [0_i8; 512];
+    let status = unsafe { suflyor_loopback_create(&mut loopback, &mut rate, &mut channels, error.as_mut_ptr(), error.len()) };
+    if status != 0 {
+        bail!("{}", native_loopback_error(&error));
+    }
+    let processing_error = Arc::new(std::sync::Mutex::new(None));
+    let resampler = match Downsampler::new(rate as usize) {
+        Ok(resampler) => resampler,
+        Err(error) => {
+            unsafe { suflyor_loopback_destroy(loopback) };
+            return Err(error);
+        }
+    };
+    let sink = Box::new(MacLoopbackSink {
+        producer,
+        resampler,
+        mono: Vec::with_capacity(rate as usize),
+        output: Vec::with_capacity(SAMPLE_RATE as usize),
+        error: processing_error.clone(),
+    });
+    let sink = Box::into_raw(sink);
+    let status = unsafe { suflyor_loopback_start(loopback, receive_macos_loopback, sink.cast(), error.as_mut_ptr(), error.len()) };
+    if status != 0 {
+        unsafe {
+            drop(Box::from_raw(sink));
+            suflyor_loopback_destroy(loopback);
+        }
+        bail!("{}", native_loopback_error(&error));
+    }
+    let _ = ready.try_send(Ok(format!("system loopback [{rate:.0} Hz, {channels} ch]")));
+    while !stop.load(Ordering::Relaxed) && processing_error.lock().unwrap().is_none() {
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    unsafe {
+        suflyor_loopback_destroy(loopback);
+    }
+    let sink = unsafe { Box::from_raw(sink) };
+    let capture_error = sink.error.lock().unwrap().clone();
+    if let Some(error) = capture_error {
+        bail!("{error}");
+    }
+    Ok(())
+}
+
+#[cfg(target_os = "macos")]
+fn native_loopback_error(error: &[std::ffi::c_char]) -> String {
+    unsafe { CStr::from_ptr(error.as_ptr()) }.to_string_lossy().into_owned()
+}
+
+#[cfg(target_os = "macos")]
+fn build_macos_stream(
+    device: &cpal::Device,
+    config: &cpal::SupportedStreamConfig,
+    producer: rtrb::Producer<f32>,
+    channels: usize,
+    rate: usize,
+    stream_error: &Arc<std::sync::Mutex<Option<String>>>,
+) -> Result<cpal::Stream> {
+    use cpal::traits::DeviceTrait;
+
+    let stream_config: cpal::StreamConfig = config.clone().into();
+    macro_rules! build {
+        ($sample:ty) => {{
+            let mut producer = producer;
+            let mut resampler = Downsampler::new(rate)?;
+            let mut mono = Vec::with_capacity(rate);
+            let mut out = Vec::with_capacity(SAMPLE_RATE as usize);
+            let stream_error = Arc::clone(stream_error);
+            device
+                .build_input_stream(
+                    &stream_config,
+                    move |data: &[$sample], _| push_macos_samples(data, channels, &mut producer, &mut resampler, &mut mono, &mut out),
+                    move |error| {
+                        error!("macOS audio stream error: {error}");
+                        *stream_error.lock().unwrap() = Some(format!("microphone stream failed: {error}"));
+                    },
+                    None,
+                )
+                .context("create input stream")
+        }};
+    }
+    match config.sample_format() {
+        cpal::SampleFormat::F32 => build!(f32),
+        cpal::SampleFormat::I16 => build!(i16),
+        cpal::SampleFormat::U16 => build!(u16),
+        format => bail!("unsupported macOS input sample format: {format:?}"),
+    }
+}
+
+#[cfg(target_os = "macos")]
+fn push_macos_samples<T>(data: &[T], channels: usize, producer: &mut rtrb::Producer<f32>, resampler: &mut Downsampler, mono: &mut Vec<f32>, out: &mut Vec<f32>)
+where
+    T: cpal::Sample,
+    f32: cpal::FromSample<T>,
+{
+    for frame in data.chunks_exact(channels) {
+        let sum: f32 = frame.iter().map(|sample| sample.to_sample::<f32>()).sum();
+        mono.push(sum / channels as f32);
+    }
+    out.clear();
+    if let Err(error) = resampler.process(mono, out) {
+        error!("macOS input resampling failed: {error:#}");
+        return;
+    }
+    for &sample in out.iter() {
+        if producer.push(sample).is_err() {
+            debug!("macOS audio ring buffer full, dropping samples");
+            break;
+        }
+    }
+}
+
 /// Mono downsampler to 16 kHz (FFT-based, fixed input chunks of ~20 ms).
 enum Downsampler {
     Passthrough,
@@ -270,6 +557,7 @@ impl Downsampler {
 }
 
 /// What makes a running capture stale: a new default device, or the captured process exiting.
+#[cfg(windows)]
 enum Watch {
     None,
     /// Set by the device notification callback when the default device of the watched direction changes.
@@ -283,6 +571,7 @@ enum Watch {
     },
 }
 
+#[cfg(windows)]
 impl Watch {
     fn start(source: &Source) -> Result<Watch> {
         let direction = match source {
@@ -325,6 +614,7 @@ impl Watch {
     }
 }
 
+#[cfg(windows)]
 impl Drop for Watch {
     fn drop(&mut self) {
         if let Watch::Process { handle, .. } = self {
@@ -335,6 +625,7 @@ impl Drop for Watch {
 }
 
 /// Returns (client, description, needs gap filling).
+#[cfg(windows)]
 fn open_client(source: &Source) -> Result<(AudioClient, String, bool)> {
     let enumerator = wasapi::DeviceEnumerator::new()?;
     match source {
@@ -373,6 +664,7 @@ fn open_client(source: &Source) -> Result<(AudioClient, String, bool)> {
 
 /// Finds the root of a process tree by executable name (e.g. the browser process,
 /// not its renderer/audio children), so include_tree captures all of it.
+#[cfg(windows)]
 fn find_root_process(name: &str) -> Result<u32> {
     use sysinfo::{ProcessRefreshKind, RefreshKind, System};
     let sys = System::new_with_specifics(RefreshKind::nothing().with_processes(ProcessRefreshKind::nothing())).context("sysinfo")?;
@@ -386,6 +678,7 @@ fn find_root_process(name: &str) -> Result<u32> {
 }
 
 /// Registers the thread with MMCSS "Pro Audio" so capture is not starved under load.
+#[cfg(windows)]
 fn set_pro_audio_priority() {
     use windows::Win32::System::Threading::AvSetMmThreadCharacteristicsW;
     use windows::core::w;
@@ -398,6 +691,7 @@ fn set_pro_audio_priority() {
 
 /// Executable names of the apps with an audio session on the default render device (for the
 /// «Одно приложение» picker), sorted, without duplicates and without the system sounds session.
+#[cfg(windows)]
 pub fn list_audio_apps() -> Result<Vec<String>> {
     use sysinfo::{Pid, ProcessRefreshKind, RefreshKind, System};
     wasapi::initialize_mta().ok()?;
@@ -416,11 +710,25 @@ pub fn list_audio_apps() -> Result<Vec<String>> {
 }
 
 /// Lists capture device names (for config help).
+#[cfg(windows)]
 pub fn list_mics() -> Result<Vec<String>> {
     wasapi::initialize_mta().ok()?;
     let enumerator = wasapi::DeviceEnumerator::new()?;
     let coll = enumerator.get_device_collection(Direction::Capture)?;
     (0..coll.get_nbr_devices()?).map(|i| Ok(coll.get_device_at_index(i)?.get_friendlyname()?)).collect()
+}
+
+/// macOS does not expose a stable public list of applications producing audio.
+#[cfg(target_os = "macos")]
+pub fn list_audio_apps() -> Result<Vec<String>> {
+    Ok(Vec::new())
+}
+
+/// Lists CoreAudio input devices, including installed loopback devices.
+#[cfg(target_os = "macos")]
+pub fn list_mics() -> Result<Vec<String>> {
+    use cpal::traits::{DeviceTrait, HostTrait};
+    cpal::default_host().input_devices().context("enumerate input devices")?.map(|device| device.name().context("read input device name")).collect()
 }
 
 #[cfg(test)]
@@ -451,5 +759,36 @@ mod tests {
             let rms = (tail.iter().map(|s| s * s).sum::<f32>() / tail.len() as f32).sqrt();
             assert!((rms - 0.5 / 2f32.sqrt()).abs() < 0.02, "{rate} Hz: rms {rms}");
         }
+    }
+
+    #[cfg(target_os = "macos")]
+    fn push_loopback(buffers: &[*const f32], frames: u32, channels_per_buffer: u32) -> Vec<f32> {
+        let (producer, mut consumer) = rtrb::RingBuffer::new(64);
+        let mut sink = MacLoopbackSink {
+            producer,
+            resampler: Downsampler::new(SAMPLE_RATE as usize).unwrap(),
+            mono: Vec::new(),
+            output: Vec::new(),
+            error: Arc::new(std::sync::Mutex::new(None)),
+        };
+        sink.push(buffers.as_ptr(), buffers.len() as u32, frames, channels_per_buffer).unwrap();
+        let mut output = Vec::new();
+        while let Ok(sample) = consumer.pop() {
+            output.push(sample);
+        }
+        output
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn mac_loopback_downmixes_interleaved_and_planar_pcm_equally() {
+        let interleaved = [0.2_f32, 0.6, -0.4, 0.4];
+        let interleaved_output = push_loopback(&[interleaved.as_ptr()], 2, 2);
+        assert_eq!(interleaved_output, [0.4, 0.0]);
+
+        let left = [0.2_f32, -0.4];
+        let right = [0.6_f32, 0.4];
+        let planar_output = push_loopback(&[left.as_ptr(), right.as_ptr()], 2, 1);
+        assert_eq!(planar_output, interleaved_output);
     }
 }

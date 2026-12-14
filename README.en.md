@@ -1,12 +1,12 @@
 # Suflyor
 
-Suflyor listens to a call and suggests what to answer. It is built for job interviews on Windows. Speech is transcribed by whisper.cpp on your own PC. When the interviewer asks a question, the model sends a one-line thesis first and the full answer right after. Windows excludes Suflyor's windows from screen capture, so they do not show up in a screen share or a recording.
+Suflyor listens to a call and suggests what to answer. It runs on Windows and Apple Silicon Macs. Speech is transcribed by whisper.cpp on your own PC. When the interviewer asks a question, the model sends a one-line thesis first and the full answer right after. Windows excludes Suflyor's windows from screen capture, so they do not show up in a screen share or a recording.
 
 The code is MIT. You pick the model: Claude, GPT, DeepSeek, or a local one in Ollama.
 
 <img src=".github/media/demo.gif" alt="The interviewer asks a question, the transcript fills in word by word, a short and a full answer appear on the right" width="968">
 
-[Download the installer](https://github.com/Crying-Soul/ai-suflyor/releases/latest) for Windows 10 2004+ and 11, x64. [Русский](README.md)
+[Download the installer](https://github.com/Crying-Soul/ai-suflyor/releases/latest) for Windows 10 2004+ and 11, x64. The Apple Silicon macOS 14.2+ build is described below. [Русский](README.md)
 
 [![CI](https://github.com/Crying-Soul/ai-suflyor/actions/workflows/ci.yml/badge.svg)](https://github.com/Crying-Soul/ai-suflyor/actions/workflows/ci.yml)
 
@@ -39,6 +39,7 @@ Those are closed source, transcribe in the vendor's cloud, choose the model for 
 ## Requirements and cost
 
 - Windows 10 2004+ or Windows 11, x64.
+- macOS 14.2+ on Apple Silicon, arm64. System audio and microphone capture use CoreAudio taps, and speech recognition uses Metal.
 - An NVIDIA GPU is optional. With it, text appears in 0.2–0.4 s (measured on an RTX 2060 SUPER, large-v3-turbo). Without it, a smaller model runs on the CPU.
 - Disk: installer ~125 MB, speech model 0.5–1.6 GB. CUDA acceleration is downloaded separately.
 - A language model: a provider API key, a Claude subscription via Claude Code, or a local model in Ollama / LM Studio.
@@ -47,6 +48,8 @@ The app is free. Answers are billed by the model provider, usually tens of cents
 
 ## Install
 
+### Windows
+
 1. Download `Suflyor-Setup-<version>.exe` from the [latest release](https://github.com/Crying-Soul/ai-suflyor/releases/latest) and run it.
 2. If Windows shows "Windows protected your PC", click More info → Run anyway. The installer is unsigned and not downloaded often yet, so SmartScreen does not know it. The SHA-256 is on the release page: check it with `Get-FileHash .\Suflyor-Setup-<version>.exe`.
 3. The readiness check («Проверка готовности») downloads the speech model and, on NVIDIA GPUs, CUDA acceleration.
@@ -54,31 +57,52 @@ The app is free. Answers are billed by the model provider, usually tens of cents
 
 Suflyor checks for updates by itself. Check manually in «Справка» (Help) or in the tray menu.
 
+### macOS, Apple Silicon
+
+The initial macOS version supports Apple Silicon and macOS 14.2+. Building it requires Xcode Command Line Tools, CMake, Rust stable, and Node.js 24.
+
+```bash
+xcode-select --install
+bash scripts/get-whisper-macos.sh
+MACOSX_DEPLOYMENT_TARGET=14.2 cargo build --release --manifest-path core/Cargo.toml
+cd ui && npm ci && npm start
+```
+
+On Mac, hints appear as translucent text above the workspace, including AeroSpace. Clicks pass through by default. `⌘⌥X` enables moving and interacting with the hints; press it again to restore click-through. `⌘⌥H` hides or shows the hints. Open the transcript separately from the menu-bar icon.
+
+Press `⌘⌥,` (Command + Option + comma) or reopen a running Suflyor in Finder to open Settings. You can also press `⌘⌥X` to reveal the «Настройки» button on the hints panel.
+
+Automatic answers respond to questions from the other participant over system audio. Press `⌘⌥Space` to ask manually. To check the recognized text, open «Транскрипт» from the menu bar.
+
+At first launch, grant the requested microphone and system-audio permissions, then download a model in the readiness check. The first `.app` and `.dmg` builds have no developer certificate, and macOS updates are installed manually for now. After an update macOS may ask again for permission to access the saved key in Keychain.
+
 ### Free, no API key
 
 Install [Ollama](https://ollama.com) and run `ollama pull qwen3:14b`. The model is ~9 GB and wants a GPU with 12 GB or more; on a weaker PC use `qwen3:4b`. In the readiness check, open the «Бесплатно и другие» (free and others) tab and click «Подключить Ollama». With a local model nothing leaves your computer.
 
-Paid models (Claude, GPT-5) answer better, but a free one is enough for the first call.
+You can use a local model for the first call. Connect Claude or GPT separately in the answer settings.
 
 ## Questions
 
-**Can Zoom, Teams, Google Meet or OBS see the windows?** No. Windows itself excludes them from screen capture (Windows 10 2004 and later), so apps that capture the screen do not see them. Check it on your PC: Settings → Privacy → «Проверить захват». A phone camera pointed at the screen or a capture card still sees them.
+**Can Zoom, Teams, Google Meet or OBS see the windows?** On Windows, no. Windows itself excludes them from screen capture (Windows 10 2004 and later), so apps that capture the screen do not see them. Check it on your PC: Settings → Privacy → «Проверить захват». A phone camera pointed at the screen or a capture card still sees them.
+
+**What about capture on macOS?** In prototype testing on macOS 26.2, the Electron 45.6 overlay did not appear in capture by Telemost 3.7. This observation covers that client and version pair. It does not guarantee capture exclusion in other clients or versions. Test capture for each client through Settings → Privacy → «Проверить захват».
 
 **Claude is unavailable in my country. What do I pick?** YandexGPT, DeepSeek, Qwen, OpenRouter, or a local model: Settings → Answers → «Подключение» → «Другой провайдер», then the provider, the key and the model.
 
 **Does it work without an NVIDIA GPU?** Yes. Recognition runs on the CPU with a model that keeps up with speech. A local language model without a GPU answers slowly, so use a cloud provider in that case.
 
-**Where does my data go?** Audio, transcripts, notes and summaries stay on your PC (`Documents\Suflyor` by default). Only the question with the call context and, on a hotkey, a window snapshot go to the model. With Ollama or LM Studio nothing leaves your computer. API keys are encrypted with Windows data protection.
+**Where does my data go?** Audio, transcripts, notes and summaries stay on your PC (`Documents\Suflyor` by default). Only the question with the call context and, on a hotkey, a window snapshot go to the model. With Ollama or LM Studio nothing leaves your computer. API keys are encrypted using OS storage: DPAPI on Windows and Keychain on macOS.
 
-**Which model should I pick?** Best quality: Claude Sonnet or Opus, GPT-5. Fast hints: Claude Haiku, GPT-4.1 mini, Gemini Flash, deepseek-chat. Reasoning models (deepseek-reasoner, the o-series) answer noticeably later, which hurts in a live call.
+**Which model should I pick?** Try Claude Sonnet, Opus or GPT for full answers. For quick hints, try Claude Haiku, GPT-6 Luna, Gemini Flash or deepseek-chat. Turn off «Сначала быстрая подсказка» to send a single request for each question.
 
 No answer found? Ask in [Discussions](https://github.com/Crying-Soul/ai-suflyor/discussions) or [report a bug](https://github.com/Crying-Soul/ai-suflyor/issues/new/choose). Attach the log: Settings → Debug → «Открыть папку логов».
 
 ## Architecture and build
 
-The Rust core (`core/`) does WASAPI capture, Silero VAD, whisper.cpp over FFI, and the model clients (Anthropic Messages API, Claude Code, OpenAI-compatible Chat Completions). The Electron UI (`ui/`) has the windows, hotkeys and settings. They talk NDJSON over the core's stdio.
+The Rust core (`core/`) does WASAPI capture on Windows and CoreAudio capture on macOS, Silero VAD, whisper.cpp over FFI, and the model clients (Anthropic Messages API, Claude Code, OpenAI-compatible Chat Completions). On macOS, whisper.cpp uses Metal. The Electron UI (`ui/`) has the windows, hotkeys and settings. They talk NDJSON over the core's stdio.
 
-You need Windows, Rust (stable) and Node.js 24. An NVIDIA GPU is optional.
+You need Windows or macOS 14.2+ on Apple Silicon, Rust stable, and Node.js 24. An NVIDIA GPU is optional on Windows.
 
 ```powershell
 powershell -ExecutionPolicy Bypass -File scripts\get-whisper.ps1 -Cuda   # whisper.cpp DLLs and a model in .\whisper
@@ -87,7 +111,7 @@ cargo build --release --manifest-path core\Cargo.toml
 cd ui; npm install; npm start
 ```
 
-Tests: `cargo test --manifest-path core\Cargo.toml`, and in `ui/`: `npm run typecheck` and `npm test`. CI runs the same on every push (`.github/workflows/ci.yml`). The installer is built with `npm run dist` in `ui/`. How to help: [CONTRIBUTING.md](CONTRIBUTING.md).
+Tests: `cargo test --manifest-path core\Cargo.toml`, and in `ui/`: `npm run typecheck` and `npm test`. CI runs them on every push (`.github/workflows/ci.yml`) for Windows and Apple Silicon macOS. Build the Windows installer with `npm run dist` in `ui/`, and the macOS package with `npm run dist:mac`. How to help: [CONTRIBUTING.md](CONTRIBUTING.md).
 
 ## License and rules
 

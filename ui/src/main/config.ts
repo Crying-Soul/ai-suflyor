@@ -12,9 +12,12 @@ import { readJson, setDotted, writeAtomic } from "./json-file";
  */
 export const isPackaged = app.getAppPath().toLowerCase().startsWith(process.resourcesPath.toLowerCase());
 
-/** Project root in dev (parent of ui/), the exe folder when packaged. */
+export const isMac = process.platform === "darwin";
+
+/** Project root in dev, bundled resources on macOS, the exe folder on Windows. */
 export function rootDir(): string {
-  return isPackaged ? path.dirname(app.getPath("exe")) : path.resolve(app.getAppPath(), "..");
+  if (!isPackaged) return path.resolve(app.getAppPath(), "..");
+  return isMac ? process.resourcesPath : path.dirname(app.getPath("exe"));
 }
 
 function findConfig(): string | null {

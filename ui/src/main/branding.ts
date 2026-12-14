@@ -18,6 +18,7 @@ import { BrandError, patchExe } from "./exe-patch";
 import { stateFromJSON, type State } from "./brand-state";
 import { writeAtomic } from "./json-file";
 
+const supported = process.platform === "win32";
 const exeDir = path.dirname(process.execPath);
 /** The exe the installer made; in development, electron.exe. */
 const ORIGINAL = path.join(exeDir, isPackaged ? `${app.getName()}.exe` : "electron.exe");
@@ -126,6 +127,7 @@ const storedIcon = (s: State) => (s.icon && fs.existsSync(iconFile()) ? fs.readF
  * original name and icon, and Settings shows why.
  */
 export function handOver(): boolean {
+  if (!supported) return false;
   const s = load();
   if (runningCopy()) {
     log(`running as ${path.basename(process.execPath)}`);
@@ -164,12 +166,14 @@ export function handOver(): boolean {
 
 /** The core to run: the copy with the custom name, else the original. */
 export function coreExe(): string {
+  if (!supported) return CORE;
   const name = load().name;
   return name && fs.existsSync(coreCopy(name)) ? coreCopy(name) : CORE;
 }
 
 /** The custom icon for the tray and windows; null: the app's mark. */
 export function customIcon(): Electron.NativeImage | null {
+  if (!supported) return null;
   const s = load();
   if (!s.name || !s.icon || !fs.existsSync(iconFile())) return null;
   const img = nativeImage.createFromPath(iconFile());
@@ -177,7 +181,7 @@ export function customIcon(): Electron.NativeImage | null {
 }
 
 /** The custom name for the tray tooltip; null: the original. */
-export const customName = (): string | null => load().name;
+export const customName = (): string | null => (supported ? load().name : null);
 
 /** The failure of this start's hand-over, once (Settings opens on it). */
 export function takeStartError(): string | null {
@@ -308,6 +312,7 @@ function reset(): void {
 }
 
 export function registerBrandingIpc(): void {
+  if (!supported) return;
   ipcMain.handle("brand:info", info);
   ipcMain.handle("brand:check-icon", (_e, file: string) => {
     try {

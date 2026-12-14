@@ -4,7 +4,7 @@ import path from "node:path";
 import readline from "node:readline";
 import type { Command, CoreEvent } from "../shared/protocol";
 
-/** Supervises suflyor-core.exe: spawns it, parses NDJSON events, restarts it on crash. */
+/** Supervises suflyor-core: spawns it, parses NDJSON events, restarts it on crash. */
 export class CoreProcess {
   private proc: ChildProcess | null = null;
   private restarts = 0;
@@ -142,9 +142,14 @@ export class CoreProcess {
   }
 }
 
-/** Dev: ../core/target/release/suflyor-core.exe; packaged: resources/suflyor-core.exe; override: SUFLYOR_CORE_PATH. */
+/** The packaged core is a resource. In dev, use the compiled release or dist profile. */
 export function resolveCoreExe(appPath: string, isPackaged: boolean): string {
   if (process.env.SUFLYOR_CORE_PATH) return process.env.SUFLYOR_CORE_PATH;
-  if (isPackaged) return path.join(process.resourcesPath, "suflyor-core.exe");
-  return path.resolve(appPath, "..", "core", "target", "release", "suflyor-core.exe");
+  const name = process.platform === "win32" ? "suflyor-core.exe" : "suflyor-core";
+  if (isPackaged) return path.join(process.resourcesPath, name);
+  const target = path.resolve(appPath, "..", "core", "target");
+  const dist = path.join(target, "dist", name);
+  if (fs.existsSync(dist)) return dist;
+  const release = path.join(target, "release", name);
+  return release;
 }

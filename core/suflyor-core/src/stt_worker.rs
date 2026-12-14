@@ -383,6 +383,18 @@ fn whisper_prompt(glossary: &str, last: &str) -> Option<String> {
     }
 }
 
+// The Windows CPU/CUDA path has historically met the one-second partial budget.
+// Metal initializes and schedules larger first encodes more slowly, while a partial
+// still yields immediately when the final job sets its abort flag.
+#[cfg(target_os = "macos")]
+const MIN_DECODE_TIMEOUT_MS: u32 = 8_000;
+#[cfg(not(target_os = "macos"))]
+const MIN_DECODE_TIMEOUT_MS: u32 = 1_000;
+
+fn decode_timeout_ms(partial: bool, samples: usize) -> u32 {
+    if partial { MIN_DECODE_TIMEOUT_MS } else { MIN_DECODE_TIMEOUT_MS.max(1000 + samples as u32 / 160) }
+}
+
 /// One whisper decode: (confident segments joined, possibly empty; detected language). None on failure.
 /// `abort`: given for partials only; a final arriving in the queue cancels them.
 fn decode(
@@ -401,11 +413,11 @@ fn decode(
     let opts = if partial {
         // Partials: one segment, no temperature fallback. A shortened audio_ctx was tried and
         // loops on Russian ("-p-p-p...", 700+ ms), so the encoder keeps full context.
-        DecodeOptions { timeout_ms: 1000, single_segment: true, temperature_inc: 0.0, ..opts }
+        DecodeOptions { timeout_ms: decode_timeout_ms(true, samples.len()), single_segment: true, temperature_inc: 0.0, ..opts }
     } else {
-        // Normal decodes take ≤ 0.5 s even for 20 s of audio; anything far beyond is a
-        // temperature-fallback loop on noise. The shim aborts it so the queue keeps moving.
-        DecodeOptions { timeout_ms: 1000 + samples.len() as u32 / 160, ..opts }
+        // Keep enough headroom for a large model's first Metal encodes. The shim still
+        // aborts an actual temperature-fallback loop so the queue keeps moving.
+        DecodeOptions { timeout_ms: decode_timeout_ms(false, samples.len()), ..opts }
     };
     match state.transcribe(&samples, &opts, abort) {
         Ok(tr) => Some((
@@ -548,6 +560,17 @@ mod tests {
         // The final is served before the waiting partial.
         assert!(!q.pop().unwrap().partial);
         assert!(q.pop().unwrap().partial);
+    }
+
+    #[test]
+    fn decode_timeout_preserves_platform_budget_and_scales_with_final_audio() {
+        assert_eq!(decode_timeout_ms(true, 16_000), MIN_DECODE_TIMEOUT_MS);
+        assert_eq!(decode_timeout_ms(false, 16_000), MIN_DECODE_TIMEOUT_MS.max(1_100));
+        assert_eq!(decode_timeout_ms(false, 20 * 60 * 16_000), 121_000);
+        #[cfg(target_os = "macos")]
+        assert_eq!(MIN_DECODE_TIMEOUT_MS, 8_000);
+        #[cfg(not(target_os = "macos"))]
+        assert_eq!(MIN_DECODE_TIMEOUT_MS, 1_000);
     }
 
     #[test]

@@ -104,7 +104,7 @@ const SECTIONS: Section[] = [
     title: "Звук",
     fields: [
       { key: "audio.micDevice", label: "Микрофон", kind: "mic" },
-      { key: "audio.themSource", label: "Собеседник", kind: "source", hint: "Захват одного приложения требует Windows 10 2004 или новее." },
+      { key: "audio.themSource", label: "Собеседник", kind: "source", hint: api.isMac ? "Системный звук захватывается через Core Audio. Разрешите запись системного аудио в настройках macOS." : "Захват одного приложения требует Windows 10 2004 или новее." },
     ],
   },
   {
@@ -137,13 +137,13 @@ const SECTIONS: Section[] = [
       { key: "stt.noSpeechThold", label: "Порог «нет речи»", kind: "number", min: 0, max: 1, step: 0.05 },
       { key: "stt.temperatureInc", label: "Шаг температуры при повторе", kind: "number", min: 0, max: 1, step: 0.1, hint: "0: не перераспознавать при низкой уверенности." },
       { key: "stt.audioCtx", label: "Аудиоконтекст", kind: "number", min: 0, max: 1500, step: 1, hint: "0: полный контекст и лучшее качество." },
-      { key: "stt.dll", label: "whisper.dll", kind: "text" },
+      { key: "stt.dll", label: api.isMac ? "libwhisper.dylib" : "whisper.dll", kind: "text" },
     ],
   },
   {
     id: "hotkeys",
     title: "Горячие клавиши",
-    note: "Щёлкните поле и нажмите сочетание. Сочетания Ctrl+Shift заняты во многих программах звонков (Teams: Ctrl+Shift+S и Ctrl+Shift+A), поэтому по умолчанию Ctrl+Alt. Смена клавиш не перезапускает ядро.",
+    note: api.isMac ? "Щёлкните поле и нажмите сочетание. По умолчанию используются Command+Option. Смена клавиш применяется сразу." : "Щёлкните поле и нажмите сочетание. Сочетания Ctrl+Shift заняты во многих программах звонков (Teams: Ctrl+Shift+S и Ctrl+Shift+A), поэтому по умолчанию Ctrl+Alt. Смена клавиш не перезапускает ядро.",
     fields: [
       { key: "hotkeys.ask", label: "Спросить: подсказка на последний вопрос", kind: "hotkey" },
       { key: "hotkeys.screenshotAsk", label: "Снимок экрана и вопрос", kind: "hotkey" },
@@ -151,7 +151,8 @@ const SECTIONS: Section[] = [
       { key: "hotkeys.continueTalk", label: "Что сказать: как продолжить ваш ответ", kind: "hotkey" },
       { key: "hotkeys.moreAnswer", label: "Продолжить ответ: ещё 2–3 предложения к подсказке", kind: "hotkey" },
       { key: "hotkeys.translate", label: "Перевод вкл./выкл.", kind: "hotkey" },
-      { key: "hotkeys.toggleWindow", label: "Показать или скрыть окна", kind: "hotkey" },
+      { key: "hotkeys.toggleWindow", label: api.isMac ? "Показать или скрыть подсказку" : "Показать или скрыть окна", kind: "hotkey" },
+      ...(api.isMac ? [{ key: "hotkeys.openSettings", label: "Открыть настройки", kind: "hotkey" as const }] : []),
       { key: "hotkeys.toggleAuto", label: "Автоответы вкл./выкл.", kind: "hotkey" },
       { key: "hotkeys.cameraMode", label: "«У камеры»: полоска подсказок у камеры", kind: "hotkey" },
       { key: "hotkeys.clickThrough", label: "Клики сквозь окна", kind: "hotkey" },
@@ -172,8 +173,8 @@ const SECTIONS: Section[] = [
   {
     id: "privacy",
     title: "Приватность",
-    note: "Все окна ассистента скрыты от демонстрации экрана, записи и скриншотов (Windows 10 2004 и новее). Не скрывает: камеру телефона, направленную на экран, карты видеозахвата и системное окно выбора файлов.",
-    fields: [{ key: "privacy", label: "Проверка", kind: "privacy", hint: "Снимает экран с окнами ассистента так, как его видят Zoom, Teams и OBS. Окон на снимке быть не должно." }],
+    note: api.isMac ? "macOS применяет защиту окон в некоторых способах захвата. Перед звонком проверьте изображение у второго участника в выбранном приложении. После обновления macOS или программы звонков повторите проверку." : "Все окна ассистента скрыты от демонстрации экрана, записи и скриншотов (Windows 10 2004 и новее). Не скрывает: камеру телефона, направленную на экран, карты видеозахвата и системное окно выбора файлов.",
+    fields: [{ key: "privacy", label: "Проверка", kind: "privacy", hint: api.isMac ? "Показывает снимок экрана через Electron. Результат демонстрации дополнительно проверьте у второго участника звонка." : "Снимает экран с окнами ассистента так, как его видят Zoom, Teams и OBS. Окон на снимке быть не должно." }],
   },
   {
     id: "brand",
@@ -267,6 +268,9 @@ const selectControl: Control = (f, value, id, mics) => {
 
 const sourceControl: Control = (f, value, id) => {
   const v = String(value ?? "system");
+  if (api.isMac) {
+    return selectControl({ ...f, kind: "select", options: [["system", "Весь звук системы"]] }, value, id, []);
+  }
   const isProc = v.startsWith("process:");
   const s = el("select", { className: "select", id, name: f.key },
     el("option", { value: "system", textContent: "Весь звук системы" }),
@@ -305,7 +309,7 @@ const hotkeyControl: Control = (f, value, id) => {
     if (e.key === "Tab" && !e.ctrlKey && !e.altKey) return;
     e.preventDefault();
     if (e.key === "Escape" && !e.ctrlKey && !e.altKey && !e.shiftKey) return i.blur();
-    const a = accelerator(e);
+    const a = accelerator(e, api.isMac);
     if (!a) return;
     accel = a;
     i.value = keyLabel(a);
@@ -359,10 +363,10 @@ const privacyControl: Control = () => {
     out.replaceChildren(el("p", { className: "hint", textContent: "Снимаю экран…" }));
     try {
       const r = await api.privacyTest();
-      const list = el("ul", { className: "privacy-list" }, ...r.windows.map((w) => el("li", { className: w.hidden ? "ok" : "bad", textContent: `${w.name}: ${w.hidden ? "скрыто" : "ВИДНО в захвате"}` })));
-      if (!r.osOk) list.append(el("li", { className: "bad", textContent: "Windows старше 10 2004: окна видны чёрными прямоугольниками" }));
+      const list = el("ul", { className: "privacy-list" }, ...r.windows.map((w) => el("li", { className: w.hidden === null ? "hint" : w.hidden ? "ok" : "bad", textContent: `${w.name}: ${w.hidden === null ? "проверьте на снимке" : w.hidden ? "скрыто" : "ВИДНО в захвате"}` })));
+      if (r.osOk === false) list.append(el("li", { className: "bad", textContent: "Windows старше 10 2004: окна видны чёрными прямоугольниками" }));
       const img = el("img", { src: r.image, alt: "Экран так, как его видят другие программы" });
-      out.replaceChildren(list, img);
+      out.replaceChildren(list, ...(r.note ? [el("p", { className: "hint", textContent: r.note })] : []), img);
     } catch (e) {
       out.replaceChildren(el("p", { className: "hint error", textContent: `Не удалось: ${e}` }));
     } finally {
@@ -572,6 +576,12 @@ function brandControl(id: string): HTMLElement {
 
 /** The in-app guide: first in the list, a page to read rather than a form section. */
 const GUIDE = "guide";
+if (api.isMac) {
+  $("guide-intro").textContent = "Подсказки — полупрозрачный текст поверх рабочего стола. Клики проходят сквозь него. ⌘⌥X включает перемещение и управление, повторное нажатие возвращает пропуск кликов. ⌘⌥H скрывает и возвращает подсказку. Транскрипт открывается отдельно из значка Суфлёра в строке меню.";
+  $("guide-privacy").textContent = "Перед звонком проверьте скрытие окон на стороне второго участника. macOS и приложения звонков используют разные способы захвата. Раздел «Приватность» показывает снимок для проверки.";
+  $("guide-audio").textContent = "Микрофон и звук собеседника захватываются раздельно через Core Audio. macOS запросит разрешения на микрофон и запись системного аудио.";
+  $("guide-stt").textContent = "whisper.cpp распознаёт речь локально. На Apple Silicon используется Metal, в настройках можно выбрать обработку на CPU.";
+}
 
 const hotkeyReaders = new Map<HotkeyAction, () => string>();
 /** Actions whose saved keys failed to register in main. */
@@ -580,7 +590,7 @@ let failedHotkeys: HotkeyAction[] = [];
 /** Marks keys used twice in the form and keys another program holds. */
 function hotkeysChanged(): void {
   const keys = Object.fromEntries([...hotkeyReaders].map(([a, read]) => [a, read()]));
-  const dups = duplicates(keys);
+  const dups = duplicates(keys, api.isMac);
   const label = (a: string) => SECTIONS.find((s) => s.id === "hotkeys")!.fields.find((f) => f.key === `hotkeys.${a}`)?.label ?? a;
   for (const [action, read] of hotkeyReaders) {
     const id = `f-hotkeys-${action}`;
@@ -624,7 +634,7 @@ function renderUpdate(u: UpdateState): void {
   const btn = (t: string, run: () => void, cls = "btn small") => small(t, run, cls);
   const v = `Версия ${u.version}`;
   const parts: Record<UpdateState["state"], () => HTMLElement[]> = {
-    dev: () => [text(`${v}. Обновления работают в установленном приложении.`)],
+    dev: () => [text(api.isMac ? `${v}. Обновление macOS-сборки выполняется установкой нового DMG.` : `${v}. Обновления работают в установленном приложении.`)],
     idle: () => [text(v), btn("Проверить обновления", api.update.check, "btn-ghost small")],
     checking: () => [text(`${v}. Проверяю обновления…`)],
     latest: () => [text(`${v}, последняя.`), btn("Проверить снова", api.update.check, "btn-ghost small")],
@@ -660,6 +670,7 @@ function render(mics: string[]): void {
   nav.append(el("li", {}, g));
   renderGuideKeys();
   for (const sec of SECTIONS) {
+    if (api.isMac && sec.id === "brand") continue;
     const b = el("button", { type: "button", textContent: sec.title });
     b.dataset.section = sec.id;
     b.onclick = () => showSection(sec.id);
@@ -669,6 +680,7 @@ function render(mics: string[]): void {
     fs.dataset.section = sec.id;
     if (sec.note) fs.append(el("p", { className: "note", textContent: sec.note }));
     for (const f of sec.fields) {
+      if (api.isMac && (f.key === "stt.cudaDir" || f.key === "stt.gpuDevice")) continue;
       const id = `f-${f.key.replace(/\./g, "-")}`;
       // The connection type is derived from backend+provider in syncLlm, never saved itself.
       const value = f.kind === "llmtype" ? "key" : dotted(snapshot.effective, f.key) ?? dotted(snapshot.raw, f.key);

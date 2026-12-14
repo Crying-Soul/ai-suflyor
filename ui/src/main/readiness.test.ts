@@ -29,6 +29,14 @@ test("CUDA is offered on NVIDIA only, and never blocks", () => {
   assert.equal(blocking(items), undefined);
 });
 
+test("Apple Silicon offers the accelerated model and requires microphone access", () => {
+  const items = check({ ...base, metal: true, microphoneAccess: "denied" });
+  assert.equal(items.find((i) => i.id === "whisper")?.model, "large-v3-turbo-q8_0");
+  assert.equal(items.some((i) => i.id === "cuda"), false);
+  assert.equal(blocking(items)?.id, "microphone");
+  assert.equal(blocking(check({ ...base, metal: true, microphoneAccess: "granted" })), undefined);
+});
+
 test("another provider counts by its own key, not the Anthropic one", () => {
   assert.equal(check({ ...base, backend: "openai" }).find((i) => i.id === "claude")?.problem, "Ключ API провайдера не задан.");
   assert.equal(check({ ...base, backend: "openai", apiKey: false, llmReady: true }).find((i) => i.id === "claude")?.ok, true);

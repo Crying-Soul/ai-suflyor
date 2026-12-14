@@ -2,6 +2,7 @@ node_modules/
 dist/
 release/
 whisper/
+.whisper-cache/
 config.json
 recordings/
 data/

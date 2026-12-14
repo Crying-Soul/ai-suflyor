@@ -384,6 +384,7 @@ const SETUP: Record<ReadyItem["id"], string> = {
   claude: "Claude не подключён",
   audio: "нет звука",
   cuda: "нет CUDA",
+  microphone: "нужен доступ к микрофону",
 };
 
 // While something required is missing: one line naming it, and the way to the fix.

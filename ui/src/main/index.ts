@@ -1,4 +1,4 @@
-import { app, BrowserWindow, clipboard, globalShortcut, ipcMain, shell } from "electron";
+import { app, BrowserWindow, clipboard, globalShortcut, ipcMain, Menu, shell, systemPreferences } from "electron";
 import { execFile } from "node:child_process";
 import path from "node:path";
 import type { CallInfo, Command, ConfigSnapshot, CoreEvent, HotkeyAction, LlmCheck, LlmCheckRequest, SaveResult, Status } from "../shared/protocol";
@@ -17,7 +17,7 @@ import { checkProtection, registerPrivacyIpc } from "./privacy";
 import * as branding from "./branding";
 import * as readiness from "./readiness";
 import { forgetClaudeCodeCheck, readyItems, refreshReady, registerReadyIpc } from "./ready-ipc";
-import { createOverlay, openCalls, openReady, openSettings, sendUi, setTheme, toggleClickThrough, togglePreset, toggleWindows, wins, zoom } from "./windows";
+import { createOverlay, openCalls, openReady, openSettings, openTranscript, sendUi, setTheme, toggleClickThrough, togglePreset, toggleWindows, wins, zoom } from "./windows";
 
 const overlays = wins.overlays;
 /** Why the core is not running (core_down), cleared by its `ready`. */
@@ -84,6 +84,7 @@ const actions: Record<HotkeyAction, () => void> = {
     core.send({ cmd: "ask", screenshot: true });
   },
   toggleWindow: () => toggleWindows(),
+  openSettings: () => openSettings(),
   toggleAuto: () => core.send({ cmd: "set", auto: !(lastStatus?.auto ?? true) }),
   clickThrough: () => toggleClickThrough(),
   cameraMode: () => togglePreset(),
@@ -110,6 +111,7 @@ function registerHotkeys(): void {
   for (const w of Object.values(overlays)) sendUi(w, { kind: "hotkeys" });
   failedHotkeys = [];
   for (const k of Object.keys(actions) as HotkeyAction[]) {
+    if (k === "openSettings" && process.platform !== "darwin") continue;
     try {
       if (globalShortcut.register(hotkeys[k], actions[k])) continue;
       console.warn(`[hotkey] failed to register ${hotkeys[k]}`);
@@ -206,16 +208,47 @@ if (branding.handOver()) app.exit(0);
 // A second copy would add a second tray and core and fight over the hotkeys and config.json.
 else if (!app.requestSingleInstanceLock()) app.exit(0);
 app.on("second-instance", () => {
-  for (const w of Object.values(overlays)) w.showInactive();
+  if (process.platform === "darwin") {
+    openSettings();
+  } else {
+    for (const w of Object.values(overlays)) w.showInactive();
+  }
+});
+
+// Reopening an accessory app from Finder should provide a way to configure
+// it even if the status item is hidden by a crowded menu bar.
+app.on("activate", () => {
+  if (process.platform === "darwin" && (overlays.hints || wins.ready)) openSettings();
 });
 
 // Pages never navigate: a file dropped on a window would load with the preload and its `api`.
 app.on("web-contents-created", (_e, wc) => {
   wc.on("will-navigate", (e) => e.preventDefault());
   wc.setWindowOpenHandler(() => ({ action: "deny" }));
+  // Accessory apps have no visible application menu. Keep the standard Mac
+  // editing keys available in settings, including password fields.
+  if (process.platform === "darwin") {
+    const edit = new Map<string, () => void>([
+      ["v", () => wc.paste()], ["shift+v", () => wc.pasteAndMatchStyle()],
+      ["c", () => wc.copy()], ["x", () => wc.cut()], ["a", () => wc.selectAll()],
+      ["z", () => wc.undo()], ["shift+z", () => wc.redo()],
+    ]);
+    wc.on("before-input-event", (e, input) => {
+      if (input.type !== "keyDown" || !input.meta || input.control || input.alt) return;
+      const command = edit.get(`${input.shift ? "shift+" : ""}${input.key.toLowerCase()}`);
+      if (command) { e.preventDefault(); command(); }
+    });
+  }
 });
 
-app.whenReady().then(() => {
+app.whenReady().then(async () => {
+  // macOS routes standard editing shortcuts through the application menu.
+  if (process.platform === "darwin") {
+    // AeroSpace treats borderless accessory windows as unmanaged popups, so
+    // hints stay over the workspace instead of entering its tiling tree.
+    app.setActivationPolicy("accessory");
+    Menu.setApplicationMenu(Menu.buildFromTemplate([{ role: "appMenu" }, { role: "editMenu" }, { role: "windowMenu" }]));
+  }
   ipcMain.on("core-cmd", (_e, cmd: Command) => {
     if (cmd.cmd === "open_call") return openCall(cmd.dir);
     core.send(cmd);
@@ -260,6 +293,7 @@ app.whenReady().then(() => {
   createTray({
     toggleWindows,
     openCalls,
+    openTranscript,
     openSettings,
     togglePreset,
     toggleClickThrough,
@@ -276,6 +310,17 @@ app.whenReady().then(() => {
   if (branding.takeStartError()) openSettings("brand");
   registerHotkeys();
   encryptStoredKey();
+  if (process.platform === "darwin" && process.argv.includes("--settings")) openSettings();
+  // On first launch the permission prompt can outlive the initial readiness
+  // check. Wait for the decision before choosing between setup and the HUD.
+  if (process.platform === "darwin") {
+    try {
+      await systemPreferences.askForMediaAccess("microphone");
+    } catch (e) {
+      console.warn(`[permissions] microphone: ${e}`);
+    }
+    if (quitting) return;
+  }
   // The core reads the migrated profile, so it starts after the migration.
   resolveDataDir()
     .then(migrateContext)

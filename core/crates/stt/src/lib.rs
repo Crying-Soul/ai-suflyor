@@ -2,6 +2,7 @@
 //! a small C shim (`native/shim.c`) compiled against the matching headers.
 
 use std::ffi::{CStr, CString, c_char, c_int, c_void};
+#[cfg(target_os = "windows")]
 use std::os::windows::ffi::OsStrExt;
 use std::path::Path;
 use std::sync::Arc;
@@ -29,7 +30,10 @@ struct WsOpts {
 const WS_TIMED_OUT: c_int = -1000;
 
 unsafe extern "C" {
+    #[cfg(target_os = "windows")]
     fn ws_load(dll_path: *const u16, cuda_dll: *const u16, verbose: c_int, err: *mut c_char, errlen: c_int) -> c_int;
+    #[cfg(target_os = "macos")]
+    fn ws_load(dylib_path: *const c_char, unused_gpu_backend: *const c_char, verbose: c_int, err: *mut c_char, errlen: c_int) -> c_int;
     fn ws_system_info() -> *const c_char;
     fn ws_init(model: *const c_char, use_gpu: c_int, gpu_device: c_int, flash_attn: c_int) -> *mut c_void;
     fn ws_state_new(ctx: *mut c_void) -> *mut c_void;
@@ -45,7 +49,7 @@ unsafe extern "C" {
 
 #[derive(Debug, Clone)]
 pub struct ModelOptions {
-    /// A CUDA backend (ggml-cuda.dll with its runtime) outside the whisper.dll directory.
+    /// A CUDA backend on Windows. macOS loads Metal with the bundled dylib.
     pub cuda_dll: Option<std::path::PathBuf>,
     pub use_gpu: bool,
     pub gpu_device: i32,
@@ -118,28 +122,36 @@ impl Drop for Whisper {
     }
 }
 
+#[cfg(target_os = "windows")]
+fn load_library(dll: &Path, opts: &ModelOptions, err: &mut [c_char; 256]) -> Result<c_int> {
+    let wide = |p: &Path| -> Vec<u16> { p.as_os_str().encode_wide().chain(Some(0)).collect() };
+    let cuda = opts.cuda_dll.as_deref().map(|p| std::path::absolute(p).map(|p| wide(&p))).transpose()?;
+    let dll_w = wide(dll);
+    Ok(unsafe { ws_load(dll_w.as_ptr(), cuda.as_ref().map_or(std::ptr::null(), Vec::as_ptr), opts.verbose as c_int, err.as_mut_ptr(), err.len() as c_int) })
+}
+
+#[cfg(target_os = "macos")]
+fn load_library(dylib: &Path, opts: &ModelOptions, err: &mut [c_char; 256]) -> Result<c_int> {
+    let dylib = CString::new(dylib.to_string_lossy().as_bytes())?;
+    Ok(unsafe { ws_load(dylib.as_ptr(), std::ptr::null(), opts.verbose as c_int, err.as_mut_ptr(), err.len() as c_int) })
+}
+
 impl Whisper {
-    /// `dll`: path to whisper.dll; ggml*.dll and the CUDA runtime must sit next to it.
-    pub fn load(dll: &Path, model: &Path, opts: &ModelOptions) -> Result<Arc<Whisper>> {
-        if !dll.exists() {
-            bail!("whisper.dll not found: {}", dll.display());
+    /// Path to whisper.dll on Windows or libwhisper.dylib on macOS.
+    pub fn load(library: &Path, model: &Path, opts: &ModelOptions) -> Result<Arc<Whisper>> {
+        if !library.exists() {
+            bail!("whisper library not found: {}", library.display());
         }
         if !model.exists() {
             bail!("whisper model not found: {}", model.display());
         }
-        // LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR requires an absolute path.
-        let dll = std::path::absolute(dll)?;
+        let library = std::path::absolute(library)?;
         let model = std::path::absolute(model)?;
-        let wide = |p: &Path| -> Vec<u16> { p.as_os_str().encode_wide().chain(Some(0)).collect() };
-        let cuda = opts.cuda_dll.as_deref().map(|p| std::path::absolute(p).map(|p| wide(&p))).transpose()?;
-        let dll_w = wide(&dll);
         let mut err = [0 as c_char; 256];
-        let rc = unsafe {
-            ws_load(dll_w.as_ptr(), cuda.as_ref().map_or(std::ptr::null(), Vec::as_ptr), opts.verbose as c_int, err.as_mut_ptr(), err.len() as c_int)
-        };
+        let rc = load_library(&library, opts, &mut err)?;
         if rc != 0 {
             let msg = unsafe { CStr::from_ptr(err.as_ptr()) }.to_string_lossy().into_owned();
-            bail!("load {}: {msg}", dll.display());
+            bail!("load {}: {msg}", library.display());
         }
         info!("whisper system info: {}", unsafe { CStr::from_ptr(ws_system_info()) }.to_string_lossy());
         let model_c = CString::new(model.to_string_lossy().as_bytes())?;
