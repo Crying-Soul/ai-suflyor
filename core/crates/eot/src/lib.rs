@@ -48,8 +48,9 @@ mod tests {
         let p = eot.prob(&audio).unwrap();
         let want: f32 = std::fs::read_to_string("testdata/prob.txt").unwrap().trim().parse().unwrap();
         // Wide on purpose: the golden sample is near the decision boundary, and another CPU's MLAS
-        // path (AVX-512 on the CI runners) moves the model output by ~1.6e-2 vs the python run.
-        // Feature drift is guarded by the mel tests; this only checks the pipeline wiring.
-        assert!((p - want).abs() < 3e-2, "prob {p} vs python {want}");
+        // path (AVX-512 on the CI runners ~1.6e-2, Apple Silicon NEON ~3.0e-2) moves the model
+        // output vs the python run. Feature drift is guarded by the mel tests; this only checks
+        // the pipeline wiring.
+        assert!((p - want).abs() < 4e-2, "prob {p} vs python {want}");
     }
 }
