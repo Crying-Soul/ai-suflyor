@@ -90,6 +90,8 @@ jobs:
           test -f release/Suflyor-*.dmg
           core=release/mac-arm64/Suflyor.app/Contents/Resources/suflyor-core
           whisper=release/mac-arm64/Suflyor.app/Contents/Resources/whisper/libwhisper.dylib
+          eot=release/mac-arm64/Suflyor.app/Contents/Resources/eot/smart-turn-v3.2-cpu.onnx
           test -x "$core"
+          test -f "$eot"
           file "$core" | grep -q arm64
           otool -L "$whisper"
