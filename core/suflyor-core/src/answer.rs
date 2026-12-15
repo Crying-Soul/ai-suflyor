@@ -1016,6 +1016,7 @@ mod tests {
         *shared.call.lock().unwrap() = Some(dir.path().to_path_buf());
         tx.send(ask(1, None)).unwrap();
         assert_eq!(end(&mut rx, 1).await, None);
+        crate::call::flush();
         let saved = std::fs::read_to_string(dir.path().join("answers.jsonl")).unwrap();
         assert!(saved.contains("\"text\":\"Лёгкий поток\""), "{saved}");
     }

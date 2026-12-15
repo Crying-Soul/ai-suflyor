@@ -63,7 +63,13 @@ pub fn provider(id: &str) -> Option<&'static Provider> {
 struct Msg {
     assistant: bool,
     text: String,
-    image: Option<Arc<Vec<u8>>>,
+    /// Inline data URL, encoded once when the turn is added: history is resent every request.
+    image: Option<Arc<str>>,
+}
+
+fn image_url(image: &[u8]) -> String {
+    use base64::Engine as _;
+    format!("data:{};base64,{}", crate::screen::MEDIA_TYPE, base64::engine::general_purpose::STANDARD.encode(image))
 }
 
 pub struct OpenAiSession {
@@ -108,10 +114,8 @@ impl OpenAiSession {
         let mut out = vec![json!({"role": "system", "content": self.system})];
         for m in &self.history {
             let content = match (&m.image, self.vision) {
-                (Some(img), true) => {
-                    use base64::Engine as _;
-                    let url = format!("data:{};base64,{}", crate::screen::MEDIA_TYPE, base64::engine::general_purpose::STANDARD.encode(img.as_slice()));
-                    json!([{"type": "image_url", "image_url": {"url": url}}, {"type": "text", "text": m.text}])
+                (Some(url), true) => {
+                    json!([{"type": "image_url", "image_url": {"url": url.as_ref()}}, {"type": "text", "text": m.text}])
                 }
                 (Some(_), false) => json!(format!(
                     "{}\n<screen>The screenshot could not be attached: this model does not read images. Answer from the transcript.</screen>",
@@ -194,7 +198,7 @@ impl OpenAiSession {
             return Err(super::fail(ErrorKind::Other, "no model name: set it in Settings → Ответы"));
         }
         // The user turn stays in history even if the answer fails, like the Anthropic session.
-        self.history.push(Msg { assistant: false, text: turn.text.clone(), image: turn.image.clone() });
+        self.history.push(Msg { assistant: false, text: turn.text.clone(), image: turn.image.as_deref().map(|b| Arc::from(image_url(b))) });
         let auth = self.authorization().await?;
         let resp = match self.send(model, auth.as_deref()).await {
             // A model without vision: once told, every later turn goes without images.
@@ -495,7 +499,7 @@ mod tests {
     #[test]
     fn images_inline_or_as_a_note() {
         let mut s = OpenAiSession::new("openai", "", "k".into(), "sys".into(), "low".into(), 100);
-        s.history.push(Msg { assistant: false, text: "q".into(), image: Some(Arc::new(vec![1, 2, 3])) });
+        s.history.push(Msg { assistant: false, text: "q".into(), image: Some(Arc::from(image_url(&[1, 2, 3]))) });
         let m = s.messages();
         assert_eq!(m[1]["content"][0]["image_url"]["url"].as_str(), Some(format!("data:{};base64,AQID", crate::screen::MEDIA_TYPE).as_str()));
         s.vision = false;

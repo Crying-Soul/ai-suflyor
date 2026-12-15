@@ -85,6 +85,8 @@ pub struct CodeSession {
     proc: Option<Proc>,
     fresh: bool,
     next_request: u64,
+    /// A warm-up candidate borrows its owner's dir and must not remove it on drop.
+    owns_dir: bool,
 }
 
 /// Removes temp dirs of sessions a crashed core left behind: `Drop` cleanup does not run on
@@ -113,7 +115,7 @@ impl CodeSession {
         static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
         let n = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         let dir = std::env::temp_dir().join(format!("suflyor-core-claude-{tier}-{}-{n}", std::process::id()));
-        CodeSession { command, system, effort, dir, proc: None, fresh: true, next_request: 1 }
+        CodeSession { command, system, effort, dir, proc: None, fresh: true, next_request: 1, owns_dir: true }
     }
 
     fn spawn(&mut self, model: &str) -> Result<()> {
@@ -170,18 +172,36 @@ impl CodeSession {
     }
 
     /// The first turn of a fresh process takes several seconds (sign-in check); pay it up front.
+    /// Runs on a candidate process: a warm-up cut short by a question is dropped without an
+    /// interrupt drain, leaving this session clean for the real turn.
     pub async fn warm(&mut self, model: &str, out: &mut (dyn FnMut(Chunk) + Send)) -> Result<()> {
-        // Set before the turn: a warm-up cut short (a question came first) must not hide that the
-        // history is empty.
-        self.fresh = self.prepare(model)?;
+        if self.proc.as_ref().is_some_and(|p| p.model == model) {
+            return Ok(());
+        }
+        self.proc = None;
+        let mut cand = CodeSession {
+            command: self.command.clone(),
+            system: self.system.clone(),
+            effort: self.effort.clone(),
+            dir: self.dir.clone(),
+            proc: None,
+            fresh: true,
+            next_request: 1,
+            owns_dir: false,
+        };
+        cand.prepare(model)?;
         let t = Instant::now();
-        self.ask(&Turn::text("Reply with OK."), &mut |c| {
+        cand.ask(&Turn::text("Reply with OK."), &mut |c| {
             if !matches!(c, Chunk::Text(_)) {
                 out(c);
             }
         })
         .await?;
         info!("claude code warm in {} ms", t.elapsed().as_millis());
+        self.proc = cand.proc.take();
+        // The caller's conversation is still empty (the warm "OK" turn is protocol noise).
+        self.fresh = true;
+        self.next_request = cand.next_request;
         Ok(())
     }
 
@@ -298,7 +318,9 @@ impl CodeSession {
 impl Drop for CodeSession {
     fn drop(&mut self) {
         self.proc = None; // kill_on_drop: the process lets go of its working directory
-        let _ = std::fs::remove_dir_all(&self.dir);
+        if self.owns_dir {
+            let _ = std::fs::remove_dir_all(&self.dir);
+        }
     }
 }
 
@@ -317,6 +339,7 @@ require("readline").createInterface({ input: process.stdin }).on("line", (l) => 
   const m = JSON.parse(l);
   if (m.type === "control_request") return out({ type: "result", subtype: "error_during_execution", is_error: true, usage: {} });
   const text = m.message.content.map((b) => b.text || "").join("");
+  if (text === "Reply with OK." && model.startsWith("hang")) return;
   if (text === "exit") process.exit(0);
   if (text === "hang") return;
   if (text === "retry") out({ type: "system", subtype: "api_retry", attempt: 1, max_retries: 2, retry_delay_ms: 500, error_status: null, error: "Can't reach the API server (EAI_AGAIN)" });
@@ -382,6 +405,20 @@ require("readline").createInterface({ input: process.stdin }).on("line", (l) => 
         let e = ask(&mut s, "die").await.unwrap_err();
         assert_eq!(super::super::error_kind(&e), ErrorKind::Network, "the reason on stderr decides the kind");
         assert!(e.to_string().contains("EAI_AGAIN"), "{e}");
+    }
+
+    #[tokio::test]
+    async fn warm_installs_a_ready_process_and_a_cut_warm_leaves_the_session_clean() {
+        let Some(mut s) = fake() else { return };
+        s.warm("m", &mut |_| {}).await.unwrap();
+        assert!(s.prepare("m").unwrap(), "the caller still sends its whole transcript after warm");
+        assert_eq!(ask(&mut s, "hi").await.unwrap().0, "m|SYS|hi");
+        assert!(!s.prepare("m").unwrap(), "the process keeps the conversation after the first turn");
+
+        let cut = tokio::time::timeout(Duration::from_millis(300), s.warm("hangm", &mut |_| {})).await;
+        assert!(cut.is_err(), "the warm turn hangs on the fake");
+        assert!(s.prepare("m").unwrap(), "a cut warm-up leaves no history in the session");
+        assert_eq!(ask(&mut s, "again").await.unwrap().0, "m|SYS|again");
     }
 
     #[tokio::test]

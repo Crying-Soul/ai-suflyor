@@ -37,6 +37,15 @@ pub struct SttQueue {
     cv: Condvar,
     /// Non-zero aborts the partial being decoded: a final (the question) must not wait up to 1 s for it.
     abort: AtomicI32,
+    /// Non-zero aborts an idle GPU keep-warm decode as soon as any job arrives.
+    warm_abort: AtomicI32,
+}
+
+/// What the worker got from a timed wait.
+pub(crate) enum Wait {
+    Job(Job),
+    Idle,
+    Closed,
 }
 
 #[derive(Default)]
@@ -49,6 +58,7 @@ struct Lanes {
 impl SttQueue {
     pub fn push(&self, job: Job) {
         let mut l = self.lanes.lock().unwrap();
+        self.warm_abort.store(1, Ordering::Relaxed);
         let lane = match job.speaker {
             Speaker::Them => &mut l.them,
             Speaker::Me => &mut l.me,
@@ -91,6 +101,45 @@ impl SttQueue {
             l = self.cv.wait(l).unwrap();
         }
     }
+
+    /// `pop` that gives up after `timeout` when no job comes, for the worker's idle keep-warm.
+    pub(crate) fn pop_timeout(&self, timeout: std::time::Duration) -> Wait {
+        let deadline = std::time::Instant::now() + timeout;
+        let mut l = self.lanes.lock().unwrap();
+        loop {
+            let Lanes { them, me, closed } = &mut *l;
+            for want_partial in [false, true] {
+                for lane in [&mut *them, &mut *me] {
+                    if let Some(i) = lane.iter().position(|j| j.partial == want_partial)
+                        && let Some(job) = lane.remove(i)
+                    {
+                        self.abort.store(0, Ordering::Relaxed);
+                        return Wait::Job(job);
+                    }
+                }
+            }
+            if *closed {
+                return Wait::Closed;
+            }
+            let now = std::time::Instant::now();
+            if now >= deadline {
+                return Wait::Idle;
+            }
+            let (guard, _) = self.cv.wait_timeout(l, deadline - now).unwrap();
+            l = guard;
+        }
+    }
+
+    /// The abort flag for an idle GPU warm decode, if the queue is empty and open. Cleared under
+    /// the lanes lock, so a job pushed after this is seen by the abort callback.
+    pub(crate) fn begin_warm(&self) -> Option<&AtomicI32> {
+        let l = self.lanes.lock().unwrap();
+        if l.closed || !l.them.is_empty() || !l.me.is_empty() {
+            return None;
+        }
+        self.warm_abort.store(0, Ordering::Relaxed);
+        Some(&self.warm_abort)
+    }
 }
 
 pub fn spawn(cfg: &Config, shared: Arc<Shared>, queue: Arc<SttQueue>) -> std::io::Result<JoinHandle<()>> {
@@ -112,8 +161,19 @@ fn ms_of(samples: u64) -> u64 {
 
 fn run(cfg: &Config, shared: &Shared, queue: &SttQueue) -> anyhow::Result<()> {
     let mut w = Worker::load(cfg, shared)?;
-    while let Some(job) = queue.pop() {
-        w.handle(job, queue);
+    let keep_warm = cfg.stt.keep_warm_secs;
+    if keep_warm == 0 {
+        while let Some(job) = queue.pop() {
+            w.handle(job, queue);
+        }
+        return Ok(());
+    }
+    loop {
+        match queue.pop_timeout(std::time::Duration::from_secs(u64::from(keep_warm))) {
+            Wait::Job(job) => w.handle(job, queue),
+            Wait::Idle => w.keep_warm(queue),
+            Wait::Closed => break,
+        }
     }
     Ok(())
 }
@@ -149,6 +209,14 @@ impl<'a> Worker<'a> {
     fn load(cfg: &'a Config, shared: &'a Shared) -> anyhow::Result<Self> {
         shared.update_status(|s| s.stt = SttState::Loading);
         let t = Instant::now();
+        // Load the small EOT model on its own thread: its startup hides behind the whisper model load.
+        if cfg.stt.eot.enabled && !(0.0..=1.0).contains(&cfg.stt.eot.threshold) {
+            warn!("stt.eot.threshold {} outside [0, 1], clamped at use", cfg.stt.eot.threshold);
+        }
+        let eot_load = cfg.stt.eot.enabled.then(|| {
+            let path = cfg.path(&cfg.stt.eot.model);
+            std::thread::spawn(move || crate::panics::tolerate(std::panic::AssertUnwindSafe(|| eot::Eot::load(&path))).ok())
+        });
         let (model, base) = load_model(cfg)?;
         let mut states: [State; 2] = [model.new_state()?, model.new_state()?];
         // Warm-up: first decode initializes CUDA kernels (~100+ ms extra).
@@ -158,22 +226,24 @@ impl<'a> Worker<'a> {
         let load_ms = t.elapsed().as_secs_f64() * 1000.0;
         info!("whisper ready in {load_ms:.0} ms");
         let _ = shared.events.send(Event::Metrics { name: "stt_load".into(), ms: load_ms });
-        let eot = if cfg.stt.eot.enabled {
-            if !(0.0..=1.0).contains(&cfg.stt.eot.threshold) {
-                warn!("stt.eot.threshold {} outside [0, 1], clamped at use", cfg.stt.eot.threshold);
+        let eot = match eot_load.map(std::thread::JoinHandle::join) {
+            Some(Ok(Some(Ok(e)))) => {
+                info!("eot ready: {}", cfg.stt.eot.model);
+                Some(e)
             }
-            match eot::Eot::load(&cfg.path(&cfg.stt.eot.model)) {
-                Ok(e) => {
-                    info!("eot ready: {}", cfg.stt.eot.model);
-                    Some(e)
-                }
-                Err(e) => {
-                    warn!("eot disabled, model failed to load: {e:#}");
-                    None
-                }
+            Some(Ok(Some(Err(e)))) => {
+                warn!("eot disabled, model failed to load: {e:#}");
+                None
             }
-        } else {
-            None
+            Some(Ok(None)) => {
+                warn!("eot disabled, model load panicked");
+                None
+            }
+            Some(Err(_)) => {
+                warn!("eot disabled, model load thread panicked");
+                None
+            }
+            None => None,
         };
         shared.update_status(|s| s.stt = SttState::Ready { gpu: cfg.stt.use_gpu });
         Ok(Worker {
@@ -255,8 +325,11 @@ impl<'a> Worker<'a> {
             }
             if let Some(text) = text {
                 // A speculative "them" decode feeds auto-detect (before on_live touches echo state).
-                if !partial && speaker == Speaker::Them {
-                    self.shared.answerer().on_them_early(crate::FinalSegment { speaker, t_ms: key.0, end_ms, text: text.clone() }, eot_prob);
+                if !partial
+                    && speaker == Speaker::Them
+                    && let Some(a) = self.shared.try_answerer()
+                {
+                    a.on_them_early(crate::FinalSegment { speaker, t_ms: key.0, end_ms, text: text.clone() }, eot_prob);
                 }
                 self.on_live(speaker, key.0, text, partial, decode_ms);
             }
@@ -295,6 +368,28 @@ impl<'a> Worker<'a> {
             self.lang = Some(l.clone()).filter(|l| !l.is_empty());
         }
         (out.map(|(text, _)| text), t0.elapsed().as_secs_f64() * 1000.0)
+    }
+
+    /// Keeps the CUDA context hot during a quiet open call: one second of silence on the GPU.
+    /// Any queued job aborts it, so real speech never waits for a full warm decode.
+    fn keep_warm(&mut self, queue: &SttQueue) {
+        if !self.cfg.stt.use_gpu || self.shared.call.lock().unwrap().is_none() {
+            return;
+        }
+        let Some(abort) = queue.begin_warm() else { return };
+        let opts = DecodeOptions {
+            language: Some("en".into()),
+            initial_prompt: None,
+            single_segment: true,
+            temperature_inc: 0.0,
+            timeout_ms: 1_000,
+            ..self.base.clone()
+        };
+        let t = Instant::now();
+        match self.states[Speaker::Them.idx()].transcribe(&[0.0; 16_000], &opts, Some(abort)) {
+            Ok(_) => debug!("gpu keep-warm: {:.0} ms", t.elapsed().as_secs_f64() * 1000.0),
+            Err(e) => debug!("gpu keep-warm aborted: {e:#}"),
+        }
     }
 
     /// Live text in the UI for a partial or speculative decode.
@@ -347,8 +442,10 @@ impl<'a> Worker<'a> {
             tr.push(t, text.clone(), self.lang.as_deref().or(self.base.language.as_deref()));
         }
         self.last_text[speaker.idx()] = text;
-        if speaker == Speaker::Them {
-            shared.answerer().on_them_final();
+        if speaker == Speaker::Them
+            && let Some(a) = shared.try_answerer()
+        {
+            a.on_them_final();
         }
     }
 }
@@ -568,6 +665,21 @@ mod tests {
         // The final is served before the waiting partial.
         assert!(!q.pop().unwrap().partial);
         assert!(q.pop().unwrap().partial);
+    }
+
+    #[test]
+    fn idle_wait_times_out_or_closes_and_warm_aborts_on_a_job() {
+        let q = SttQueue::default();
+        assert_eq!(q.begin_warm().map(|a| a.load(Ordering::Relaxed)), Some(0), "empty queue warms");
+        assert!(matches!(q.pop_timeout(std::time::Duration::from_millis(5)), Wait::Idle));
+        q.push(job(Speaker::Them, true));
+        assert_eq!(q.warm_abort.load(Ordering::Relaxed), 1, "a pushed job aborts a warm decode");
+        assert!(q.begin_warm().is_none(), "a queued job blocks a new warm decode");
+        assert!(matches!(q.pop_timeout(std::time::Duration::from_millis(50)), Wait::Job(_)));
+        assert_eq!(q.begin_warm().map(|a| a.load(Ordering::Relaxed)), Some(0), "after the queue drains");
+        q.close();
+        assert!(matches!(q.pop_timeout(std::time::Duration::from_secs(1)), Wait::Closed));
+        assert!(q.begin_warm().is_none(), "a closed queue does not warm");
     }
 
     #[test]

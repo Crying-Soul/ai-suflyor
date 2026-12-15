@@ -83,7 +83,7 @@ pub struct EotConfig {
 
 impl Default for EotConfig {
     fn default() -> Self {
-        Self { enabled: false, model: "eot/smart-turn-v3.2-cpu.onnx".into(), threshold: 0.8 }
+        Self { enabled: true, model: "eot/smart-turn-v3.2-cpu.onnx".into(), threshold: 0.8 }
     }
 }
 
@@ -109,6 +109,9 @@ pub struct SttConfig {
     pub audio_ctx: i32,
     /// Live partial text: re-decode the utterance in progress every N ms of new speech (0 = off).
     pub partial_ms: u32,
+    /// While a call is open and idle, decode 1 s of silence this often to keep the GPU warm
+    /// (0 = off). Cuts the first decode after a pause from ~400 ms to ~200 ms.
+    pub keep_warm_secs: u32,
     pub verbose: bool,
     /// End-of-turn detection at a pause (see [`EotConfig`]).
     pub eot: EotConfig,
@@ -130,6 +133,7 @@ impl Default for SttConfig {
             no_speech_thold: 0.6,
             audio_ctx: 0,
             partial_ms: 700,
+            keep_warm_secs: 0,
             verbose: false,
             eot: EotConfig::default(),
         }
@@ -193,6 +197,8 @@ pub struct DebugConfig {
     /// Write 16 kHz WAV of both streams to `recordDir`.
     pub record_wav: bool,
     pub record_dir: String,
+    /// UI-only: show the app windows in screen capture and shares (debug mode).
+    pub capture_visible: bool,
 }
 
 impl Default for Config {
@@ -231,7 +237,7 @@ impl Default for AudioConfig {
 
 impl Default for DebugConfig {
     fn default() -> Self {
-        Self { record_wav: false, record_dir: "recordings".into() }
+        Self { record_wav: false, record_dir: "recordings".into(), capture_visible: false }
     }
 }
 
@@ -312,6 +318,13 @@ impl Config {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn eot_is_on_by_default() {
+        let cfg = Config::default();
+        assert!(cfg.stt.eot.enabled, "confirmed mode answers early on a confident end of turn");
+        assert_eq!(cfg.stt.eot.threshold, 0.8);
+    }
 
     #[test]
     fn missing_keys_take_defaults_and_paths_resolve_against_the_config() {

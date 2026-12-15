@@ -5,7 +5,8 @@
 use std::collections::{BTreeMap, HashMap};
 use std::io::Write;
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
+use std::sync::mpsc::{self, Sender};
+use std::sync::{Arc, LazyLock};
 
 use anyhow::{Result, bail};
 use protocol::{Event, Tier, Trigger};
@@ -60,15 +61,80 @@ const SUMMARY: &str = "summary.md";
 /// Left in a call that was open at quit: its summary is written at the next start.
 const SUMMARY_PENDING: &str = ".summary-pending";
 
+/// Disk writes of the open call, serialized on one thread: the STT worker, the answer tiers and
+/// the command loop never wait for a synced drive or a slow disk.
+enum WriteOp {
+    Append {
+        path: PathBuf,
+        data: Vec<u8>,
+        create_dirs: bool,
+    },
+    /// Barrier for reads: everything queued before it is on disk when it lands.
+    Sync(Sender<()>),
+}
+
+static WRITER: LazyLock<Sender<WriteOp>> = LazyLock::new(|| {
+    let (tx, rx) = mpsc::channel::<WriteOp>();
+    std::thread::Builder::new()
+        .name("call-writer".into())
+        .spawn(move || {
+            for op in rx {
+                match op {
+                    WriteOp::Append { path, data, create_dirs } => {
+                        if let Err(e) = write_now(&path, &data, create_dirs) {
+                            warn!("write {}: {e:#}", path.display());
+                        }
+                    }
+                    WriteOp::Sync(done) => {
+                        let _ = done.send(());
+                    }
+                }
+            }
+        })
+        .expect("call writer thread");
+    tx
+});
+
+fn write_now(path: &Path, data: &[u8], create_dirs: bool) -> anyhow::Result<()> {
+    if create_dirs && let Some(parent) = path.parent() {
+        std::fs::create_dir_all(parent)?;
+    }
+    std::fs::OpenOptions::new().create(true).append(true).open(path)?.write_all(data)?;
+    anyhow::Ok(())
+}
+
+fn enqueue(path: PathBuf, data: Vec<u8>, create_dirs: bool) {
+    if let Err(mpsc::SendError(op)) = WRITER.send(WriteOp::Append { path, data, create_dirs })
+        && let WriteOp::Append { path, data, create_dirs } = op
+        && let Err(e) = write_now(&path, &data, create_dirs)
+    {
+        warn!("write {}: {e:#}", path.display());
+    }
+}
+
+/// Waits until every queued write has landed (before reading a call's files or on shutdown).
+pub fn flush() {
+    let (tx, rx) = mpsc::channel();
+    let _ = WRITER.send(WriteOp::Sync(tx));
+    let _ = rx.recv();
+}
+
+/// Best-effort flush for the panic hook: a dying process must not hang on a stuck writer.
+pub(crate) fn flush_timeout(timeout: std::time::Duration) {
+    let (tx, rx) = mpsc::channel();
+    let _ = WRITER.send(WriteOp::Sync(tx));
+    let _ = rx.recv_timeout(timeout);
+}
+
 fn append(file: &Path, v: &impl Serialize) {
-    let r = (|| {
-        let mut line = serde_json::to_vec(v)?;
-        line.push(b'\n');
-        std::fs::OpenOptions::new().create(true).append(true).open(file)?.write_all(&line)?;
-        anyhow::Ok(())
-    })();
-    if let Err(e) = r {
-        warn!("append {}: {e:#}", file.display());
+    match serde_json::to_vec(v) {
+        Ok(mut line) => {
+            line.push(b'\n');
+            enqueue(file.to_path_buf(), line, false);
+        }
+        Err(e) => {
+            warn!("append {}: {e:#}", file.display());
+        }
     }
 }
 
@@ -80,9 +146,11 @@ fn read_jsonl<T: DeserializeOwned>(file: &Path) -> Vec<T> {
 
 /// Non-empty lines of a jsonl file (see `read_jsonl` for the missing newline).
 fn lines(file: &Path) -> Vec<String> {
+    flush();
     let Ok(s) = std::fs::read_to_string(file) else { return Vec::new() };
     if !s.is_empty() && !s.ends_with('\n') {
-        let _ = std::fs::OpenOptions::new().append(true).open(file).and_then(|mut f| f.write_all(b"\n"));
+        enqueue(file.to_path_buf(), b"\n".to_vec(), false);
+        flush();
     }
     s.lines().filter(|l| !l.trim().is_empty()).map(str::to_string).collect()
 }
@@ -132,12 +200,12 @@ pub fn metric_report(dirs: &[PathBuf]) -> Vec<(String, usize, f64, f64)> {
         .collect()
 }
 
-/// Saves the turn's screenshot in the open call; returns its file name.
+/// Saves the turn's screenshot in the open call; returns its file name. The write is queued so
+/// asking about the screen does not wait for the disk.
 pub fn save_shot(shared: &Shared, turn: u64, image: &[u8]) -> Option<String> {
     let dir = shared.call.lock().unwrap().as_ref()?.join("shots");
     let name = format!("{}-{turn}.{}", crate::now_ms(), crate::screen::EXTENSION);
-    let r = std::fs::create_dir_all(&dir).and_then(|_| std::fs::write(dir.join(&name), image));
-    r.map_err(|e| warn!("save {}: {e}", dir.display())).ok()?;
+    enqueue(dir.join(&name), image.to_vec(), true);
     Some(name)
 }
 
@@ -373,21 +441,30 @@ pub fn close(cfg: &Config, shared: &Arc<Shared>) {
 /// Writes `summary.md` of a call in the background, from its saved files: «Очистить» empties only the
 /// transcript in memory, and a call closed in an earlier session («Повторить итог») has none.
 pub fn summarize(cfg: &Config, shared: &Arc<Shared>, dir: PathBuf) {
-    // The summary sees the call's own context (who they are, the vacancy), not just the profile.
-    let context = context::assemble(&cfg.profile_dir(), Some(&dir), &cfg.user_context, &cfg.glossary).text;
-    let segs: Vec<FinalSegment> = read_jsonl(&dir.join(TRANSCRIPT));
-    let hints = read_answers(&dir);
-    let (shared, answerer) = (shared.clone(), shared.answerer());
     // Until the task finishes, the marker has the next start redo the summary: the app can quit
-    // while it runs, and a spawned task does not survive that.
-    if !segs.is_empty() {
+    // while it runs, and a spawned task does not survive that. An empty or missing transcript has
+    // nothing to redo.
+    if std::fs::metadata(dir.join(TRANSCRIPT)).is_ok_and(|m| m.len() > 0) {
         let _ = std::fs::write(dir.join(SUMMARY_PENDING), "");
     }
+    let (cfg, shared) = (cfg.clone(), shared.clone());
     tokio::spawn(async move {
-        let r = if segs.is_empty() {
-            Err(anyhow::anyhow!("транскрипт пуст"))
-        } else {
-            answerer.summarize(&context, &segs, &hints).await.and_then(|s| Ok(std::fs::write(dir.join(SUMMARY), s + "\n")?))
+        // Reading the context and the call's files can be slow (PDF extraction): off the command loop.
+        let prep_dir = dir.clone();
+        let prep = tokio::task::spawn_blocking(move || {
+            // The summary sees the call's own context (who they are, the vacancy), not just the profile.
+            let context = context::assemble(&cfg.profile_dir(), Some(&prep_dir), &cfg.user_context, &cfg.glossary).text;
+            let segs: Vec<FinalSegment> = read_jsonl(&prep_dir.join(TRANSCRIPT));
+            let hints = read_answers(&prep_dir);
+            (context, segs, hints)
+        })
+        .await;
+        let r = match prep {
+            Ok((context, segs, hints)) if !segs.is_empty() => {
+                shared.answerer().summarize(&context, &segs, &hints).await.and_then(|s| Ok(std::fs::write(dir.join(SUMMARY), s + "\n")?))
+            }
+            Ok(_) => Err(anyhow::anyhow!("транскрипт пуст")),
+            Err(e) => Err(anyhow::anyhow!("summary preparation failed: {e}")),
         };
         // Tried once: a failure is shown, and «Повторить итог» tries again.
         let _ = std::fs::remove_file(dir.join(SUMMARY_PENDING));
@@ -453,6 +530,7 @@ mod tests {
         let b = FinalSegment { speaker: Speaker::Me, t_ms: 10, end_ms: 12, text: "Скорость.".into() };
         append(&f, &a);
         append(&f, &b);
+        flush();
         std::fs::OpenOptions::new().append(true).open(&f).unwrap().write_all(b"{\"speaker\":\"me\",\"t_").unwrap();
         let back: Vec<FinalSegment> = read_jsonl(&f);
         assert_eq!(back.len(), 2);
@@ -497,6 +575,7 @@ mod tests {
         // An earlier version: no id, the rating inline. Its session used turn 1 too.
         let old = AnswerRecord { feedback: Some(1), ..rec(1, Tier::Full) };
         append(&dir.path().join(ANSWERS), &old);
+        flush();
         std::fs::OpenOptions::new().append(true).open(dir.path().join(ANSWERS)).unwrap().write_all(b"{torn\n").unwrap();
         save_answer(&shared, rec(1, Tier::Quick));
         save_answer(&shared, rec(1, Tier::Full));
@@ -521,6 +600,19 @@ mod tests {
         // A call that already has a transcript (resumed) keeps its own, unmixed.
         let got = adopt(dir.path(), vec![seg(9, "Чужое")]);
         assert_eq!(got.iter().map(|s| s.t_ms).collect::<Vec<_>>(), vec![1, 5]);
+    }
+
+    #[tokio::test]
+    async fn an_empty_call_summary_leaves_no_pending_marker() {
+        let data = tempfile::tempdir().unwrap();
+        let call = data.path().join("c1");
+        std::fs::create_dir_all(&call).unwrap();
+        let (shared, mut rx) = Shared::for_test();
+        let cfg = Config { data_dir: data.path().display().to_string(), ..Config::default() };
+        summarize(&cfg, &shared, call.clone());
+        let (_, ok, error) = until_summary(&mut rx, &call).await;
+        assert!(!ok && error.contains("пуст"), "{error}");
+        assert!(!call.join(SUMMARY_PENDING).exists(), "an empty call must not be retried at the next start");
     }
 
     #[test]

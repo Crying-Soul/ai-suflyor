@@ -107,9 +107,15 @@ impl Shared {
         let _ = self.events.send(Event::Status(snapshot));
     }
 
-    /// The Claude side in use. `run` starts it before audio and commands, so it is always there.
+    /// The Claude side in use. `run` starts it before commands, so it is always there.
     pub fn answerer(&self) -> answer::Answerer {
-        self.answerer.read().unwrap().clone().expect("the answerer starts before audio and commands")
+        self.answerer.read().unwrap().clone().expect("the answerer starts before commands")
+    }
+
+    /// The Claude side if it has started: capture and STT threads run while the initial profile
+    /// context is assembled and must not panic on an early event.
+    pub fn try_answerer(&self) -> Option<answer::Answerer> {
+        self.answerer.read().unwrap().clone()
     }
 
     pub fn translator(&self) -> Option<translate::Translator> {
@@ -239,7 +245,7 @@ fn parse_rect(s: &str) -> Result<[i32; 4], String> {
 /// the core runs headless too, and stderr only reaches a file while the UI is around.
 fn init_tracing(json_dir: Option<&Path>) -> Option<tracing_appender::non_blocking::WorkerGuard> {
     let filter = tracing_subscriber::EnvFilter::try_from_default_env().unwrap_or_else(|_| "info,ort=warn".into());
-    let stderr = tracing_subscriber::fmt::layer().with_ansi(false);
+    let stderr = tracing_subscriber::fmt::layer().with_ansi(false).with_writer(std::io::stderr);
     // A log dir that cannot be created (a read-only data dir) must not panic at startup:
     // stderr keeps working, the file sink just stays off.
     match json_dir.filter(|d| std::fs::create_dir_all(d).is_ok()) {
@@ -379,7 +385,6 @@ fn main() -> Result<()> {
 
 async fn run(mut cfg: Config, config_path: Option<PathBuf>) -> Result<()> {
     panics::exit_on_panic();
-    llm::claude_code::sweep_temp_dirs();
     screen::dpi_aware();
     let (tx, mut rx) = mpsc::unbounded_channel::<Event>();
     let record_dir = cfg.debug.record_wav.then(|| {
@@ -394,10 +399,9 @@ async fn run(mut cfg: Config, config_path: Option<PathBuf>) -> Result<()> {
     let writer = tokio::spawn(async move {
         let mut out = tokio::io::stdout();
         while let Some(ev) = rx.recv().await {
-            // Off the loop: a slow disk (a synced Documents) must not stall answer deltas.
+            // Queued on the call writer: a slow disk (a synced Documents) must not stall answer deltas.
             if let (Event::Metrics { name, ms }, Some(sh)) = (&ev, calls.upgrade()) {
-                let (name, ms) = (name.clone(), *ms);
-                tokio::task::spawn_blocking(move || call::save_metric(&sh, &name, ms));
+                call::save_metric(&sh, name, *ms);
             }
             let mut line = match serde_json::to_vec(&ev) {
                 Ok(l) => l,
@@ -413,17 +417,21 @@ async fn run(mut cfg: Config, config_path: Option<PathBuf>) -> Result<()> {
         }
     });
 
-    // Until a call is opened: the profile alone.
-    let profile = context::assemble(&cfg.profile_dir(), None, &cfg.user_context, &cfg.glossary);
-    shared.glossary.write().unwrap().clone_from(&profile.glossary);
-
     let _ = tx.send(Event::Ready { version: env!("CARGO_PKG_VERSION").into() });
     shared.update_status(|_| {});
 
-    start_llm(&cfg, &shared, &profile.text);
+    // Speech capture and the whisper model load start before the profile context is assembled:
+    // the model takes seconds, and file/PDF extraction must not delay it.
     let queue = Arc::new(SttQueue::default());
     let stt = stt_worker::spawn(&cfg, shared.clone(), queue.clone())?;
     let streams = StreamSet::start(&cfg, &shared, &queue, record_dir.as_deref())?;
+
+    // Before any Claude Code session creates its temp dir (sweep removes this pid's dirs).
+    llm::claude_code::sweep_temp_dirs();
+    // Until a call is opened: the profile alone.
+    let profile = context::assemble(&cfg.profile_dir(), None, &cfg.user_context, &cfg.glossary);
+    shared.glossary.write().unwrap().clone_from(&profile.glossary);
+    start_llm(&cfg, &shared, &profile.text);
     // Calls left open at the last quit get their summary now.
     for dir in call::pending_summaries(&cfg) {
         call::summarize(&cfg, &shared, dir);
@@ -461,6 +469,7 @@ async fn run(mut cfg: Config, config_path: Option<PathBuf>) -> Result<()> {
     drop(shared);
     drop(tx);
     let _ = tokio::time::timeout(std::time::Duration::from_secs(1), writer).await;
+    call::flush();
     Ok(())
 }
 
@@ -617,6 +626,12 @@ mod cli_tests {
         shared.status.lock().unwrap().model = cfg.model.clone();
         handle(Command::ToggleModel, &cfg, &shared);
         assert_eq!(shared.status.lock().unwrap().model, cfg.alt_model);
+    }
+
+    #[test]
+    fn capture_events_before_the_answerer_starts_are_ignored() {
+        let (shared, _rx) = Shared::for_test();
+        assert!(shared.try_answerer().is_none());
     }
 
     #[test]

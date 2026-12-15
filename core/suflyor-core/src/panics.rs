@@ -18,6 +18,7 @@ pub fn exit_on_panic() {
     panic::set_hook(Box::new(move |info| {
         report(info);
         if !TOLERATED.get() {
+            crate::call::flush_timeout(std::time::Duration::from_millis(300));
             std::process::exit(EXIT_CODE);
         }
     }));

@@ -49,8 +49,9 @@
     "audioCtx": 0,
     "verbose": false,
     "partialMs": 700,
+    "keepWarmSecs": 0,
     "eot": {
-      "enabled": false,
+      "enabled": true,
       "model": "eot/smart-turn-v3.2-cpu.onnx",
       "threshold": 0.8
     }
@@ -73,7 +74,8 @@
   ],
   "debug": {
     "recordWav": false,
-    "recordDir": "recordings"
+    "recordDir": "recordings",
+    "captureVisible": false
   },
   "hotkeys": {
     "ask": "CommandOrControl+Shift+Space",
