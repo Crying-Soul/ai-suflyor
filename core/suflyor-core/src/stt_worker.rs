@@ -179,7 +179,7 @@ fn run(cfg: &Config, shared: &Shared, queue: &SttQueue) -> anyhow::Result<()> {
 }
 
 /// ((utterance t, len), text or None if dropped, decode ms) of a speculative decode.
-type Speculative = ((u64, usize), Option<String>, f64);
+type Speculative = ((u64, usize), Option<String>, f64, Option<String>);
 
 /// The whisper states and what the worker keeps between jobs. Per-speaker arrays use `Speaker::idx`.
 struct Worker<'a> {
@@ -198,9 +198,11 @@ struct Worker<'a> {
     finalized_upto: [u64; 2],
     /// Each speaker's last speculative decode.
     spec: [Option<Speculative>; 2],
-    /// Language whisper detected on the last full decode. With `language: auto`, partials reuse it:
-    /// detection on < 1 s of audio guesses wrong (Russian speech came out as Japanese).
+    /// Language whisper detected on the last full decode. With `language: auto`, partials and short
+    /// clips reuse it: detection on short audio guesses wrong (Russian came out as Japanese).
     lang: Option<String>,
+    /// The call path `lang`/`last_text` belong to: opening another call starts clean.
+    call: Option<std::path::PathBuf>,
     /// End-of-turn model, taken out while a read runs on its own thread.
     eot: Option<eot::Eot>,
 }
@@ -257,6 +259,7 @@ impl<'a> Worker<'a> {
             finalized_upto: [0, 0],
             spec: Default::default(),
             lang: None,
+            call: None,
             eot,
         })
     }
@@ -297,7 +300,7 @@ impl<'a> Worker<'a> {
             .flatten();
         // Read per job: opening a call swaps the glossary without reloading whisper.
         let glossary = self.shared.glossary.read().unwrap().clone();
-        let (raw, decode_ms) = self.decode_job(job, key, queue, &glossary.join(", "));
+        let (raw, decode_ms, lang) = self.decode_job(job, key, queue, &glossary.join(", "));
         let eot_prob = match eot_run {
             Some(rx) => match rx.recv_timeout(std::time::Duration::from_secs(2)) {
                 // A failed read (ORT error) keeps the model: only this probability is lost.
@@ -321,7 +324,7 @@ impl<'a> Worker<'a> {
         let text = raw.as_deref().and_then(|t| textproc::clean(t, &glossary));
         if partial || speculative {
             if speculative {
-                self.spec[idx] = Some((key, raw, decode_ms));
+                self.spec[idx] = Some((key, raw, decode_ms, lang));
             }
             if let Some(text) = text {
                 // A speculative "them" decode feeds auto-detect (before on_live touches echo state).
@@ -334,6 +337,12 @@ impl<'a> Worker<'a> {
                 self.on_live(speaker, key.0, text, partial, decode_ms);
             }
             return;
+        }
+        if let Some(l) = lang.as_deref()
+            && text.as_ref().is_some_and(|t| t.split_whitespace().count() >= 3)
+            && !l.is_empty()
+        {
+            self.lang = Some(l.to_string());
         }
         self.finalized_upto[idx] = key.0 + ms_of(key.1 as u64);
         if text.is_none() {
@@ -348,26 +357,36 @@ impl<'a> Worker<'a> {
         self.store_final(speaker, key.0, end_ms, text, translate);
     }
 
-    /// The job's raw text (None if dropped) and decode ms. A speculative decode at the first pause is
-    /// reused when the confirmed end has the same audio.
-    fn decode_job(&mut self, job: Job, key: (u64, usize), queue: &SttQueue, glossary: &str) -> (Option<String>, f64) {
+    /// The job's raw text (None if dropped), decode ms, and whisper's language. A speculative decode
+    /// at the first pause is reused when the confirmed end has the same audio.
+    fn decode_job(&mut self, job: Job, key: (u64, usize), queue: &SttQueue, glossary: &str) -> (Option<String>, f64, Option<String>) {
+        let call = self.shared.call.lock().unwrap().clone();
+        if call != self.call {
+            self.call = call;
+            self.lang = None;
+            self.last_text = Default::default();
+            self.spec = Default::default();
+        }
         let idx = job.speaker.idx();
         let cached = if job.partial { None } else { self.spec[idx].take().filter(|(k, ..)| !job.speculative && *k == key) };
-        if let Some((_, text, ms)) = cached {
+        if let Some((_, text, ms, lang)) = cached {
             info!("[{}] speculative decode reused", job.speaker.as_str());
-            return (text, ms);
+            return (text, ms, lang);
         }
         let t0 = Instant::now();
-        let mut opts = DecodeOptions { initial_prompt: whisper_prompt(glossary, &self.last_text[idx]), ..self.base.clone() };
-        if job.partial && opts.language.is_none() {
+        // Short clips and noise misdetect the language (Russian came out as Japanese/Korean/English).
+        // Once a substantial final set the language in `auto`, short decodes reuse it; partials always do.
+        let short = job.utt.samples.len() < 2 * 16_000;
+        let prompt_lang = self.base.language.as_deref().or(self.lang.as_deref());
+        let last = if usable_prompt(&self.last_text[idx], prompt_lang) { self.last_text[idx].as_str() } else { "" };
+        let mut opts = DecodeOptions { initial_prompt: whisper_prompt(glossary, last), ..self.base.clone() };
+        if opts.language.is_none() && (job.partial || short) {
             opts.language.clone_from(&self.lang);
         }
         let abort = job.partial.then_some(&queue.abort);
         let out = decode(&mut self.states[idx], job.utt.samples, opts, abort, self.cfg.stt.no_speech_thold, job.speaker);
-        if let (Some((_, l)), false) = (&out, job.partial) {
-            self.lang = Some(l.clone()).filter(|l| !l.is_empty());
-        }
-        (out.map(|(text, _)| text), t0.elapsed().as_secs_f64() * 1000.0)
+        let (text, lang) = out.map_or((None, None), |(text, lang)| (Some(text), Some(lang)));
+        (text, t0.elapsed().as_secs_f64() * 1000.0, lang)
     }
 
     /// Keeps the CUDA context hot during a quiet open call: one second of silence on the GPU.
@@ -477,6 +496,22 @@ fn whisper_prompt(glossary: &str, last: &str) -> Option<String> {
         (false, true) => Some(format!("{glossary}.")),
         (true, false) => Some(tail),
         (false, false) => Some(format!("{glossary}. {tail}")),
+    }
+}
+
+/// Whether the previous final is safe as a continuity prompt: short wrong-language noise ("Bye.",
+/// "No.") must not bias the next decode, and a pinned language keeps only text in its script.
+fn usable_prompt(last: &str, lang: Option<&str>) -> bool {
+    let words = last.split_whitespace().count();
+    if words < 2 {
+        return false;
+    }
+    let cyrillic = last.chars().any(|c| ('\u{0400}'..='\u{04FF}').contains(&c));
+    let latin = last.chars().any(|c| c.is_ascii_alphabetic());
+    match lang {
+        Some("ru") => cyrillic,
+        Some("en") => words >= 3 && !cyrillic && latin,
+        _ => false,
     }
 }
 
@@ -723,6 +758,16 @@ mod tests {
         assert_eq!(whisper_prompt("Go", "привет").as_deref(), Some("Go. привет"));
         let long = "я".repeat(250);
         assert_eq!(whisper_prompt("", &long).unwrap().chars().count(), 200, "only the tail, cut on a char boundary");
+        assert!(!usable_prompt("Bye.", Some("ru")), "wrong-language noise is not a prompt");
+        assert!(!usable_prompt("No.", Some("ru")));
+        assert!(!usable_prompt("Спасибо.", Some("ru")), "one word is too little");
+        assert!(usable_prompt("Расскажите про Active Record.", Some("ru")));
+        assert!(!usable_prompt("Расскажите про Active Record.", Some("en")));
+        assert!(usable_prompt("Active Record stores rows.", Some("en")));
+        assert!(!usable_prompt("Bye. No.", Some("en")));
+        assert!(!usable_prompt("Bye. No.", Some("ja")), "unknown langs never use a prompt");
+        assert!(!usable_prompt("Добрый день, Егор.", None));
+        assert!(!usable_prompt("Thank you.", None), "unknown language needs no continuity prompt yet");
     }
 
     #[test]
