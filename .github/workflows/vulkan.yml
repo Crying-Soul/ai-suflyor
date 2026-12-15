@@ -1,0 +1,37 @@
+name: whisper-vulkan
+
+# Builds ggml-vulkan.dll (scripts/build-vulkan.ps1) from the whisper.cpp tag the bundled
+# whisper.dll uses and uploads the pack zip as an artifact. Publishing is manual, like the
+# installer (scripts/release.sh): create the release whisper-vulkan-<tag> and upload
+# release\whisper-vulkan-<tag>-x64.zip; its sha256 goes into ui/src/main/vulkan.ts.
+
+on:
+  workflow_dispatch:
+    inputs:
+      whisper_tag:
+        description: whisper.cpp tag (core/crates/stt/native/include/VERSION)
+        default: b5907
+
+jobs:
+  build:
+    runs-on: windows-latest
+    env:
+      SDK_VER: 1.4.309.0
+    steps:
+      - uses: actions/checkout@v7
+      - name: Install Vulkan SDK
+        run: |
+          curl.exe -L --retry 5 -o "$env:RUNNER_TEMP\vk_sdk.exe" "https://sdk.lunarg.com/sdk/download/$env:SDK_VER/windows/VulkanSDK-$env:SDK_VER-Installer.exe"
+          & "$env:RUNNER_TEMP\vk_sdk.exe" --accept-licenses --default-answer --confirm-command install
+          # The installer's PATH change does not reach the running job: export it for the next steps.
+          $bin = "C:\VulkanSDK\$env:SDK_VER\Bin"
+          if (-not (Test-Path "$bin\glslc.exe")) { throw "SDK install did not produce $bin\glslc.exe" }
+          "VULKAN_SDK=C:\VulkanSDK\$env:SDK_VER" >> $env:GITHUB_ENV
+          "$bin" >> $env:GITHUB_PATH
+      - name: Build ggml-vulkan.dll
+        run: ./scripts/build-vulkan.ps1 -WhisperTag ${{ inputs.whisper_tag }}
+      - uses: actions/upload-artifact@v4
+        with:
+          name: whisper-vulkan-${{ inputs.whisper_tag }}-x64
+          path: release/whisper-vulkan-*.zip
+          if-no-files-found: error
