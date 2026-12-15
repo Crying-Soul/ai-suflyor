@@ -131,7 +131,16 @@ fn load_library(dll: &Path, opts: &ModelOptions, err: &mut [c_char; 256]) -> Res
     let vulkan = opts.vulkan_dll.as_deref().map(|p| std::path::absolute(p).map(|p| wide(&p))).transpose()?;
     let dll_w = wide(dll);
     let null = std::ptr::null::<u16>();
-    Ok(unsafe { ws_load(dll_w.as_ptr(), cuda.as_ref().map_or(null, Vec::as_ptr), vulkan.as_ref().map_or(null, Vec::as_ptr), opts.verbose as c_int, err.as_mut_ptr(), err.len() as c_int) })
+    Ok(unsafe {
+        ws_load(
+            dll_w.as_ptr(),
+            cuda.as_ref().map_or(null, Vec::as_ptr),
+            vulkan.as_ref().map_or(null, Vec::as_ptr),
+            opts.verbose as c_int,
+            err.as_mut_ptr(),
+            err.len() as c_int,
+        )
+    })
 }
 
 #[cfg(target_os = "macos")]
