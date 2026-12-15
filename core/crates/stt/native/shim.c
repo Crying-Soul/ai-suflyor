@@ -66,8 +66,11 @@ static void quiet_log(enum ggml_log_level level, const char *text, void *user) {
 // dll_path: full path to whisper.dll. Its directory is added to the DLL search
 // path so ggml*.dll and the CUDA runtime next to it resolve.
 // cuda_dll: NULL, or the full path to a ggml-cuda.dll downloaded apart from the app
-// (Settings), with its cudart/cublas next to it. If it fails to load, whisper runs on the CPU.
-int ws_load(const wchar_t *dll_path, const wchar_t *cuda_dll, int verbose, char *err, int errlen) {
+// (Settings), with its cudart/cublas next to it.
+// vulkan_dll: NULL, or the full path to a ggml-vulkan.dll downloaded apart from the app
+// (Settings, AMD/Intel GPUs); no extra runtime DLLs. If either fails to load, whisper
+// runs on the CPU.
+int ws_load(const wchar_t *dll_path, const wchar_t *cuda_dll, const wchar_t *vulkan_dll, int verbose, char *err, int errlen) {
     if (g_loaded) return 0;
     g_verbose = verbose;
     // ggml loads its backends (ggml-cuda.dll, ggml-cpu-*.dll) later with a plain
@@ -88,20 +91,28 @@ int ws_load(const wchar_t *dll_path, const wchar_t *cuda_dll, int verbose, char 
         snprintf(err, errlen, "LoadLibraryExW failed, error %lu", GetLastError());
         return -1;
     }
-    // whisper.dll is a GGML_BACKEND_DL build: backends (ggml-cuda.dll, ggml-cpu-*.dll)
-    // are discovered at runtime, by default next to the *executable*. Load them
-    // from the DLL's own directory instead.
+    // whisper.dll is a GGML_BACKEND_DL build: backends (ggml-cuda.dll, ggml-vulkan.dll,
+    // ggml-cpu-*.dll) are discovered at runtime, by default next to the *executable*.
+    // Load them from the DLL's own directory instead.
     {
         typedef void (*p_load_all_from_path)(const char *);
         typedef void *(*p_backend_load)(const char *);
         HMODULE g = GetModuleHandleW(L"ggml.dll");
+        p_backend_load backend_load = g ? (p_backend_load)(void *)GetProcAddress(g, "ggml_backend_load") : NULL;
         if (cuda_dll && g) {
             // Altered search path: its dependencies resolve from its own directory.
-            p_backend_load backend_load = (p_backend_load)(void *)GetProcAddress(g, "ggml_backend_load");
             char cuda[MAX_PATH * 3];
             if (!backend_load || !LoadLibraryExW(cuda_dll, NULL, LOAD_WITH_ALTERED_SEARCH_PATH) ||
                 WideCharToMultiByte(CP_UTF8, 0, cuda_dll, -1, cuda, sizeof(cuda), NULL, NULL) <= 0 || !backend_load(cuda)) {
                 fprintf(stderr, "ggml-cuda.dll did not load (error %lu), whisper runs on the CPU\n", GetLastError());
+            }
+        }
+        if (vulkan_dll && g) {
+            // No runtime dependencies of its own: vulkan-1.dll comes with the GPU driver.
+            char vk[MAX_PATH * 3];
+            if (!backend_load || !LoadLibraryExW(vulkan_dll, NULL, LOAD_WITH_ALTERED_SEARCH_PATH) ||
+                WideCharToMultiByte(CP_UTF8, 0, vulkan_dll, -1, vk, sizeof(vk), NULL, NULL) <= 0 || !backend_load(vk)) {
+                fprintf(stderr, "ggml-vulkan.dll did not load (error %lu), whisper runs on the CPU\n", GetLastError());
             }
         }
         p_load_all_from_path load_all = g ? (p_load_all_from_path)(void *)GetProcAddress(g, "ggml_backend_load_all_from_path") : NULL;

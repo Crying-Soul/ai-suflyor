@@ -450,6 +450,7 @@ fn load_model(cfg: &Config) -> anyhow::Result<(Arc<Whisper>, DecodeOptions)> {
         &cfg.path(&cfg.stt.model),
         &ModelOptions {
             cuda_dll: cuda_dll(cfg, &dll),
+            vulkan_dll: vulkan_dll(cfg, &dll),
             use_gpu: cfg.stt.use_gpu,
             gpu_device: cfg.stt.gpu_device,
             flash_attn: cfg.stt.flash_attn,
@@ -529,6 +530,13 @@ fn cuda_dll(cfg: &Config, whisper_dll: &std::path::Path) -> Option<std::path::Pa
     (cfg.stt.use_gpu && !whisper_dll.parent()?.join(CUDA_DLL).exists() && downloaded.exists()).then_some(downloaded)
 }
 
+/// The Vulkan backend downloaded in Settings (`stt.vulkanDir`), unless whisper.dll ships its own.
+fn vulkan_dll(cfg: &Config, whisper_dll: &std::path::Path) -> Option<std::path::PathBuf> {
+    const VULKAN_DLL: &str = "ggml-vulkan.dll";
+    let downloaded = cfg.path(&cfg.stt.vulkan_dir).join(VULKAN_DLL);
+    (cfg.stt.use_gpu && !whisper_dll.parent()?.join(VULKAN_DLL).exists() && downloaded.exists()).then_some(downloaded)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -571,6 +579,28 @@ mod tests {
         assert_eq!(MIN_DECODE_TIMEOUT_MS, 8_000);
         #[cfg(not(target_os = "macos"))]
         assert_eq!(MIN_DECODE_TIMEOUT_MS, 1_000);
+    }
+
+    /// The Vulkan dll resolves beside whisper.dll first, else from the downloaded pack dir;
+    /// no dll at all means None and the CPU backend.
+    #[test]
+    fn vulkan_dll_resolves_beside_whisper_then_the_downloaded_dir() {
+        let tmp = tempfile::tempdir().unwrap();
+        let cfg = Config::default();
+        let mut cfg = Config { base_dir: tmp.path().to_path_buf(), ..cfg };
+        let whisper = tmp.path().join("whisper");
+        std::fs::create_dir_all(&whisper).unwrap();
+        let dll = whisper.join("whisper.dll");
+        assert_eq!(vulkan_dll(&cfg, &dll), None, "nothing on disk: no explicit backend path");
+        std::fs::create_dir_all(tmp.path().join("vulkan")).unwrap();
+        let downloaded = tmp.path().join("vulkan/ggml-vulkan.dll");
+        std::fs::write(&downloaded, b"x").unwrap();
+        assert_eq!(vulkan_dll(&cfg, &dll), Some(downloaded), "the downloaded pack dir wins when whisper.dll ships none");
+        cfg.stt.use_gpu = false;
+        assert_eq!(vulkan_dll(&cfg, &dll), None, "use_gpu off: no backend path at all");
+        cfg.stt.use_gpu = true;
+        std::fs::write(whisper.join("ggml-vulkan.dll"), b"x").unwrap();
+        assert_eq!(vulkan_dll(&cfg, &dll), None, "a bundled dll is found by load_all_from_path, no explicit path needed");
     }
 
     #[test]

@@ -31,7 +31,7 @@ const WS_TIMED_OUT: c_int = -1000;
 
 unsafe extern "C" {
     #[cfg(target_os = "windows")]
-    fn ws_load(dll_path: *const u16, cuda_dll: *const u16, verbose: c_int, err: *mut c_char, errlen: c_int) -> c_int;
+    fn ws_load(dll_path: *const u16, cuda_dll: *const u16, vulkan_dll: *const u16, verbose: c_int, err: *mut c_char, errlen: c_int) -> c_int;
     #[cfg(target_os = "macos")]
     fn ws_load(dylib_path: *const c_char, unused_gpu_backend: *const c_char, verbose: c_int, err: *mut c_char, errlen: c_int) -> c_int;
     fn ws_system_info() -> *const c_char;
@@ -51,6 +51,8 @@ unsafe extern "C" {
 pub struct ModelOptions {
     /// A CUDA backend on Windows. macOS loads Metal with the bundled dylib.
     pub cuda_dll: Option<std::path::PathBuf>,
+    /// A Vulkan backend on Windows (ggml-vulkan.dll, AMD/Intel GPUs).
+    pub vulkan_dll: Option<std::path::PathBuf>,
     pub use_gpu: bool,
     pub gpu_device: i32,
     pub flash_attn: bool,
@@ -126,8 +128,10 @@ impl Drop for Whisper {
 fn load_library(dll: &Path, opts: &ModelOptions, err: &mut [c_char; 256]) -> Result<c_int> {
     let wide = |p: &Path| -> Vec<u16> { p.as_os_str().encode_wide().chain(Some(0)).collect() };
     let cuda = opts.cuda_dll.as_deref().map(|p| std::path::absolute(p).map(|p| wide(&p))).transpose()?;
+    let vulkan = opts.vulkan_dll.as_deref().map(|p| std::path::absolute(p).map(|p| wide(&p))).transpose()?;
     let dll_w = wide(dll);
-    Ok(unsafe { ws_load(dll_w.as_ptr(), cuda.as_ref().map_or(std::ptr::null(), Vec::as_ptr), opts.verbose as c_int, err.as_mut_ptr(), err.len() as c_int) })
+    let null = std::ptr::null::<u16>();
+    Ok(unsafe { ws_load(dll_w.as_ptr(), cuda.as_ref().map_or(null, Vec::as_ptr), vulkan.as_ref().map_or(null, Vec::as_ptr), opts.verbose as c_int, err.as_mut_ptr(), err.len() as c_int) })
 }
 
 #[cfg(target_os = "macos")]
