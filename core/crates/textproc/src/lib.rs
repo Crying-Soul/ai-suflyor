@@ -264,6 +264,144 @@ pub fn is_question(text: &str) -> bool {
         .any(|(asked, s)| (asked && s.contains(' ')) || QUESTION_STARTS.iter().any(|q| s == *q || s.starts_with(&format!("{q} "))) || s.contains(" ли "))
 }
 
+/// Words that usually need a continuation after them ("что такое …", "tell me about …").
+const INCOMPLETE_ENDINGS: &[&str] = &[
+    "и",
+    "а",
+    "но",
+    "или",
+    "либо",
+    "что",
+    "как",
+    "какой",
+    "какая",
+    "какое",
+    "какие",
+    "какого",
+    "какую",
+    "каких",
+    "каком",
+    "каким",
+    "который",
+    "которая",
+    "которое",
+    "которые",
+    "которого",
+    "которую",
+    "которых",
+    "котором",
+    "которым",
+    "чем",
+    "такое",
+    "такой",
+    "такая",
+    "такие",
+    "такого",
+    "такую",
+    "таких",
+    "чтобы",
+    "если",
+    "то",
+    "значит",
+    "является",
+    "называется",
+    "почему",
+    "зачем",
+    "где",
+    "куда",
+    "когда",
+    "сколько",
+    "кто",
+    "кого",
+    "кому",
+    "кем",
+    "по",
+    "на",
+    "в",
+    "во",
+    "о",
+    "об",
+    "от",
+    "до",
+    "для",
+    "с",
+    "со",
+    "к",
+    "ко",
+    "за",
+    "над",
+    "под",
+    "при",
+    "про",
+    "без",
+    "из",
+    "у",
+    "около",
+    "через",
+    "между",
+    "перед",
+    "после",
+    "the",
+    "a",
+    "an",
+    "of",
+    "to",
+    "in",
+    "on",
+    "for",
+    "with",
+    "and",
+    "or",
+    "but",
+    "what",
+    "how",
+    "why",
+    "when",
+    "where",
+    "which",
+    "who",
+    "that",
+    "is",
+    "are",
+    "was",
+    "were",
+    "be",
+    "does",
+    "do",
+    "did",
+    "can",
+    "could",
+    "should",
+    "would",
+    "if",
+    "than",
+    "as",
+    "at",
+    "by",
+    "from",
+    "about",
+    "into",
+    "over",
+    "under",
+];
+
+/// True when a question cut off at a pause: ends mid-sentence (comma/dash) or on a word that
+/// needs a continuation ("…что такое", "…расскажите, пожалуйста,"). Answers wait for the rest.
+pub fn looks_incomplete(text: &str) -> bool {
+    let t = text.trim();
+    if t.is_empty() {
+        return true;
+    }
+    if t.ends_with('?') {
+        return false;
+    }
+    if t.chars().last().is_some_and(|c| matches!(c, ',' | ';' | ':' | '—' | '–' | '-')) {
+        return true;
+    }
+    let word = normalize(t).split_whitespace().last().unwrap_or("").to_string();
+    INCOMPLETE_ENDINGS.contains(&word.as_str())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -331,6 +469,19 @@ mod tests {
         assert!(!is_question("Что ж, хорошо."));
         assert!(!is_question("Правда, мы не успели."));
         assert!(is_question("Что ж, хорошо. А как вы тестировали сервис"));
+        // A question cut at a VAD pause must wait for the rest.
+        assert!(looks_incomplete("Добрый день, Егор. Расскажите мне, пожалуйста,"));
+        assert!(looks_incomplete("Добрый день. Расскажите, что"));
+        assert!(looks_incomplete("Что такое"));
+        assert!(looks_incomplete("Tell me about"));
+        assert!(!looks_incomplete("Расскажите о себе."));
+        assert!(!looks_incomplete("Расскажите о себе, пожалуйста."));
+        assert!(!looks_incomplete("Что такое горутина?"));
+        assert!(!looks_incomplete("Что это такое?"));
+        assert!(!looks_incomplete("Почему?"));
+        assert!(!looks_incomplete("Where are you from?"));
+        assert!(!looks_incomplete("Как вы деплоили сервисы"));
+        assert!(!looks_incomplete("Что такое типовое решение слоя бизнес-логики?"));
     }
 
     #[test]

@@ -272,6 +272,7 @@ pub fn apply(cfg: &Config, shared: &Arc<Shared>, dir: Option<&Path>) {
     }
     info!("context: {} tokens, glossary: {}", a.tokens(), a.glossary.join(", "));
     shared.glossary.write().unwrap().clone_from(&a.glossary);
+    let large = brief::stands_in(&a, answerer.has_quick());
     let mut ev = Event::Call {
         dir: dir.map(|d| d.display().to_string()),
         title: a.title.clone(),
@@ -281,22 +282,22 @@ pub fn apply(cfg: &Config, shared: &Arc<Shared>, dir: Option<&Path>) {
         warnings: a.warnings.clone(),
     };
     let place = dir.map_or_else(|| cfg.profile_dir(), Path::to_path_buf);
-    let key = brief::key(&a.text);
+    let key = a.key.clone();
     let cached = brief::cached(&place, &key);
     // A current brief is part of the systems below: a large context gets the brief in place of the
     // files (the notes stay verbatim), a small one keeps everything and lends only the prepared answers.
-    let large = brief::stands_in(&a, answerer.has_quick());
     let (full, quick) = brief::systems(&a, cached.as_deref(), answerer.has_quick());
-    // Both tiers search the files per question (`rag`); below the threshold the files are already
-    // in the system prompt, so there is nothing to search. `a.corpus` moves into the index.
-    *shared.corpus.write().unwrap() = if large { rag::Index::build(std::mem::take(&mut a.corpus)) } else { rag::Index::default() };
+    // The corpus is searched per question (`rag`) only when a brief stands in for the files;
+    // otherwise the files are already in the system prompt.
+    let searchable = large;
+    *shared.corpus.write().unwrap() = if searchable { rag::Index::build(std::mem::take(&mut a.corpus)) } else { rag::Index::default() };
     if let Some(p) = cached.as_deref().and_then(brief::prepared) {
         add_part(&mut ev, PREPARED_PART, p);
     }
     let call_open = dir.is_some();
     // The quick tier reads the whole context while it is small, else its brief: a current one, or
     // the whole context until a new one is built.
-    answerer.reconfigure(&a.text, &full, &quick, call_open);
+    answerer.reconfigure(&key, &full, &quick, call_open);
     if large {
         add_brief_part(&mut ev, cached.as_deref().unwrap_or(""), cached.is_none());
     }
@@ -323,12 +324,29 @@ async fn build_brief(shared: Arc<Shared>, answerer: Answerer, place: PathBuf, ke
                 let _ = shared.events.send(ev);
             }
         }
-        Ok(_) => warn!("brief: empty reply"),
+        Ok(_) => {
+            warn!("brief: empty reply");
+            if answerer.is_context(&key) {
+                brief_failed(&shared, ev, "Досье не собралось: пустой ответ модели");
+            }
+        }
         Err(e) => {
             warn!("brief: {e:#}");
-            let _ = shared.events.send(Event::Error { message: format!("досье: {e:#}"), kind: Some(crate::llm::error_kind(&e)) });
+            if answerer.is_context(&key) {
+                brief_failed(&shared, ev, &format!("Досье не собралось: {e:#}"));
+                let _ = shared.events.send(Event::Error { message: format!("досье: {e:#}"), kind: Some(crate::llm::error_kind(&e)) });
+            }
         }
     }
+}
+
+/// A failed brief stops looking like it is still building: the UI shows what went wrong.
+fn brief_failed(shared: &Shared, mut ev: Event, message: &str) {
+    if let Event::Call { warnings, .. } = &mut ev {
+        warnings.retain(|w| w != BRIEF_BUILDING);
+        warnings.push(message.to_string());
+    }
+    let _ = shared.events.send(ev);
 }
 
 /// The «Досье» row of the UI's context breakdown; `building` adds the note that it is on its way.
@@ -680,7 +698,7 @@ mod tests {
         cfg.claude_code.command = vec!["suflyor-test-no-such-claude".into()];
         let (shared, mut rx) = Shared::for_test();
         shared.transcript.lock().unwrap().push(seg(0, "сказано до звонка"));
-        *shared.answerer.write().unwrap() = Some(Answerer::start(&cfg, shared.clone(), ""));
+        *shared.answerer.write().unwrap() = Some(Answerer::start(&cfg, shared.clone(), "", ""));
 
         open(&cfg, &shared, &c1).unwrap();
         assert!(!c1.join(SUMMARY_PENDING).exists(), "open again: it ends the normal way");

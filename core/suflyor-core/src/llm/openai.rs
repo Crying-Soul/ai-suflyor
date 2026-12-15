@@ -110,9 +110,9 @@ impl OpenAiSession {
         self.provider.auth != Auth::None
     }
 
-    fn messages(&self) -> Vec<Value> {
+    fn messages_with(&self, extra: Option<&Msg>) -> Vec<Value> {
         let mut out = vec![json!({"role": "system", "content": self.system})];
-        for m in &self.history {
+        for m in self.history.iter().chain(extra) {
             let content = match (&m.image, self.vision) {
                 (Some(url), true) => {
                     json!([{"type": "image_url", "image_url": {"url": url.as_ref()}}, {"type": "text", "text": m.text}])
@@ -128,8 +128,13 @@ impl OpenAiSession {
         out
     }
 
-    fn body(&self, model: &str) -> Value {
-        let mut b = json!({"model": model, "stream": true, "messages": self.messages()});
+    #[cfg(test)]
+    fn messages(&self) -> Vec<Value> {
+        self.messages_with(None)
+    }
+
+    fn body_with(&self, model: &str, messages: &[Value]) -> Value {
+        let mut b = json!({"model": model, "stream": true, "messages": messages});
         // OpenAI's reasoning models reject `max_tokens`; the others know only it.
         let limit = if self.provider.id == "openai" { "max_completion_tokens" } else { "max_tokens" };
         b[limit] = json!(self.max_tokens);
@@ -141,6 +146,11 @@ impl OpenAiSession {
             b.as_object_mut().expect("object").extend(extra);
         }
         b
+    }
+
+    #[cfg(test)]
+    fn body(&self, model: &str) -> Value {
+        self.body_with(model, &self.messages())
     }
 
     async fn authorization(&self) -> Result<Option<String>> {
@@ -197,30 +207,54 @@ impl OpenAiSession {
         if model.trim().is_empty() {
             return Err(super::fail(ErrorKind::Other, "no model name: set it in Settings → Ответы"));
         }
-        // The user turn stays in history even if the answer fails, like the Anthropic session.
-        self.history.push(Msg { assistant: false, text: turn.text.clone(), image: turn.image.as_deref().map(|b| Arc::from(image_url(b))) });
-        let auth = self.authorization().await?;
-        let resp = match self.send(model, auth.as_deref()).await {
+        let user = Msg { assistant: false, text: turn.text.clone(), image: turn.image.as_deref().map(|b| Arc::from(image_url(b))) };
+        let auth = match self.authorization().await {
+            Ok(a) => a,
+            Err(e) => {
+                self.history.push(user);
+                return Err(e);
+            }
+        };
+        let body = self.body_with(model, &self.messages_with(Some(&user)));
+        let resp = match self.send(&body, auth.as_deref()).await {
             // A model without vision: once told, every later turn goes without images.
             Err(e) if self.vision && turn.image.is_some() && is_bad_request(&e) => {
                 warn!("{}: request with an image refused ({e:#}), sending it without", self.provider.id);
                 self.vision = false;
-                self.send(model, auth.as_deref()).await?
+                let body = self.body_with(model, &self.messages_with(Some(&user)));
+                match self.send(&body, auth.as_deref()).await {
+                    Ok(r) => r,
+                    Err(e) => {
+                        self.history.push(user);
+                        return Err(e);
+                    }
+                }
             }
-            r => r?,
+            Err(e) => {
+                self.history.push(user);
+                return Err(e);
+            }
+            Ok(r) => r,
         };
-        let answer = read_stream(resp.bytes_stream(), out).await?;
+        let answer = match read_stream(resp.bytes_stream(), out).await {
+            Ok(a) => a,
+            Err(e) => {
+                self.history.push(user);
+                return Err(e);
+            }
+        };
+        // Commit only a finished turn: a cancelled future drops the local `user` and leaves no orphan.
+        self.history.push(user);
         if !answer.is_empty() {
             self.history.push(Msg { assistant: true, text: answer, image: None });
         }
         Ok(())
     }
 
-    async fn send(&self, model: &str, auth: Option<&str>) -> Result<reqwest::Response> {
-        let body = self.body(model);
+    async fn send(&self, body: &Value, auth: Option<&str>) -> Result<reqwest::Response> {
         post(
             || {
-                let req = CLIENT.post(&self.url).json(&body);
+                let req = CLIENT.post(&self.url).json(body);
                 match auth {
                     Some(a) => req.header("authorization", a),
                     None => req,
@@ -244,6 +278,8 @@ fn extras(provider: &str, model: &str, effort: &str) -> Option<Value> {
         // Normalised across its models; price of the turn in the usage chunk.
         "openrouter" => Some(json!({"reasoning": {"effort": effort}, "usage": {"include": true}})),
         "qwen" => Some(json!({"enable_thinking": false})),
+        // DeepSeek V4+ has thinking on by default (effort high); disabled matches the app's latency budget.
+        "deepseek" => Some(json!({"thinking": {"type": "disabled"}})),
         // The Coding Plan endpoint serves the same models: without this, glm-5.3 spends the whole
         // budget thinking and the turn dies on "spent the whole token limit thinking".
         "glm" | "glm-coding" => Some(json!({"thinking": {"type": "disabled"}})),
@@ -488,6 +524,7 @@ mod tests {
         assert_eq!(s("openai").body("gpt-6.1-terra")["reasoning_effort"], "low");
         assert_eq!(s("glm").body("glm-4.6")["thinking"]["type"], "disabled");
         assert_eq!(s("glm-coding").body("glm-5.3")["thinking"]["type"], "disabled");
+        assert_eq!(s("deepseek").body("deepseek-flash")["thinking"]["type"], "disabled");
         assert_eq!(s("ollama").url, "http://localhost:11434/v1/chat/completions");
         assert_eq!(
             OpenAiSession::new("custom", "https://x.test/v1/", String::new(), String::new(), String::new(), 1).url,
@@ -582,5 +619,23 @@ mod tests {
         s.key = "k".into();
         assert!(s.ask(" ", &Turn::text("q"), &mut |_| {}).await.is_err());
         assert!(s.history.is_empty());
+    }
+
+    #[tokio::test]
+    async fn a_cancelled_turn_leaves_history_clean() {
+        use tokio::io::AsyncReadExt;
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let base = format!("http://{}/v1", listener.local_addr().unwrap());
+        let hold = tokio::spawn(async move {
+            let (mut sock, _) = listener.accept().await.unwrap();
+            let mut buf = [0u8; 4096];
+            let _ = sock.read(&mut buf).await;
+            tokio::time::sleep(Duration::from_secs(5)).await;
+        });
+        let mut s = OpenAiSession::new("custom", &base, "k".into(), "sys".into(), "low".into(), 100);
+        let dropped = tokio::time::timeout(Duration::from_millis(100), s.ask("m", &Turn::text("q"), &mut |_| {})).await;
+        assert!(dropped.is_err(), "request hangs long enough to be dropped");
+        assert!(s.history.is_empty(), "a cancelled turn must not leave an orphan user message");
+        hold.abort();
     }
 }

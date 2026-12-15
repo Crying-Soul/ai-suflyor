@@ -11,12 +11,12 @@ pub const FILE: &str = "brief.md";
 /// A smaller context goes to the quick tier as is: a brief would save little.
 pub const MIN_TOKENS: u64 = 8_000;
 
-pub const SYSTEM: &str = "You prepare a brief for an assistant that helps the user live during a call, often a job interview. \
-The materials follow: <about_user> and documents about the user, the company, earlier calls and this call. \
-Condense them into at most 4000 tokens of markdown, in the user's language ({user_language}), technical terms in English. Sections: \
-the user's stack and level; each project as a short STAR story with the real numbers; strengths and weak spots; \
-the role, the company and the people; \
-gaps between the vacancy and the user: each requirement the user lacks or is weak in, and how to present it honestly \
+pub const SYSTEM: &str = "You prepare a brief for an assistant that helps the user live during a call, interview, exam or online test. \
+The materials follow: <about_user> and documents about the user, the company, the task, earlier calls and this call. \
+Follow the role and task stated in the materials. Condense them into at most 4000 tokens of markdown, in the user's language ({user_language}), technical terms in English. Sections: \
+the key facts, definitions and steps from the materials; the user's stack and level when relevant; each project as a short STAR story with the real numbers; strengths and weak spots; \
+the role, the company, the task and the people; \
+weak points or gaps against the requirements in the materials, and how to present them honestly \
 (the closest real experience, or how they would learn it); \
 likely questions with the best answer the materials support, each answer two or three sentences the user can say aloud. \
 Make the likely questions the last section and put the line <!-- prepared --> right before its heading. \
@@ -40,6 +40,7 @@ pub fn with_prepared(context: &str, brief: Option<&str>) -> String {
 }
 
 /// FNV-1a of the context: stable across builds (std's hasher is not), enough to spot a change.
+#[cfg(test)]
 pub fn key(context: &str) -> String {
     let h = context.bytes().fold(0xcbf2_9ce4_8422_2325_u64, |h, b| (h ^ b as u64).wrapping_mul(0x0100_0000_01b3));
     format!("{h:016x}")
@@ -77,21 +78,27 @@ pub fn systems(a: &crate::context::Assembled, brief: Option<&str>, quick: bool) 
         return (full.clone(), full);
     }
     match brief {
-        Some(b) => {
-            let ctx = for_system(&a.body, Some(b));
-            (with_prepared(&ctx, Some(b)), ctx)
-        }
+        Some(b) => tiers(&a.body, Some(b)),
         None => (a.text.clone(), a.text.clone()),
     }
 }
 
-/// The system context of a large corpus: the notes stay verbatim, the brief stands in for the
-/// files. A few notes repeat inside the brief (it condenses the same materials) — they are small.
-pub fn for_system(body: &str, brief: Option<&str>) -> String {
-    match brief {
-        Some(b) if !b.trim().is_empty() => format!("{}\n<brief>\n{}\n</brief>\n", body.trim_end(), b.trim()),
-        _ => body.to_string(),
-    }
+/// A large context for both tiers: the notes stay verbatim, the brief stands in for the files.
+/// The full tier gets the brief without its prepared section plus `<prepared_answers>` after it,
+/// so the answers are not repeated; the quick tier reads the brief whole.
+pub fn tiers(body: &str, brief: Option<&str>) -> (String, String) {
+    let Some(b) = brief.map(str::trim).filter(|b| !b.is_empty()) else {
+        return (body.to_string(), body.to_string());
+    };
+    let quick = format!("{}\n<brief>\n{b}\n</brief>\n", body.trim_end());
+    let full = match prepared(b) {
+        Some(p) => {
+            let head = b.split_once(PREPARED).map_or("", |(h, _)| h.trim_end());
+            format!("{}\n<brief>\n{head}\n</brief>\n<prepared_answers>\n{p}\n</prepared_answers>\n\n", body.trim_end())
+        }
+        None => quick.clone(),
+    };
+    (full, quick)
 }
 
 #[cfg(test)]
@@ -140,6 +147,8 @@ mod tests {
         let brief = "## Стек\nGo\n\n<!-- prepared -->\n## Вероятные вопросы\n- Почему Go? — Простота.";
         let (full, quick) = systems(&large, Some(brief), true);
         assert!(full.starts_with("<about_user>") && full.contains("<brief>") && full.contains("<prepared_answers>"), "{full}");
+        assert_eq!(full.matches("Почему Go?").count(), 1, "prepared answers are not repeated: {full}");
+        assert_eq!(quick.matches("Почему Go?").count(), 1, "quick reads the whole brief: {quick}");
         assert!(!full.contains(&"x".repeat(50)), "the files stand in: {full}");
         assert!(quick.contains("<brief>") && !quick.contains("<prepared_answers>"), "{quick}");
         assert!(stands_in(&large, true));

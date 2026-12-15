@@ -320,11 +320,17 @@ fn main() -> Result<()> {
             let a = context::assemble(&cfg.profile_dir(), dir, &cfg.user_context, &cfg.glossary);
             // As the full tier gets it: brief::systems with a current brief; two_tier gates the brief path.
             let place = dir.map_or_else(|| cfg.profile_dir(), PathBuf::from);
-            let cached = brief::cached(&place, &brief::key(&a.text));
+            let cached = brief::cached(&place, &a.key);
             let (full, _) = brief::systems(&a, cached.as_deref(), cfg.two_tier);
             println!("{}", llm::system_prompt(false, &full, &cfg.user_language));
             // Read by the «Звонки» window: Russian, one line each.
-            eprintln!("≈{} токенов. Глоссарий: {}", a.tokens(), if a.glossary.is_empty() { "пусто".into() } else { a.glossary.join(", ") });
+            let tokens_in_prompt = context::tokens(&full);
+            let tokens_note = if brief::stands_in(&a, cfg.two_tier) && cached.is_some() {
+                format!("≈{tokens_in_prompt} токенов в промпте (материалов ≈{})", a.tokens())
+            } else {
+                format!("≈{tokens_in_prompt} токенов")
+            };
+            eprintln!("{tokens_note}. Глоссарий: {}", if a.glossary.is_empty() { "пусто".into() } else { a.glossary.join(", ") });
             let files = a.corpus.iter().map(|c| c.name.as_str()).collect::<std::collections::BTreeSet<_>>().len();
             eprintln!(
                 "корпус: {} чанков из {} файлов; поиск в turn: {}",
@@ -347,7 +353,7 @@ fn main() -> Result<()> {
             if b.is_empty() {
                 anyhow::bail!("пустой ответ модели");
             }
-            brief::store(&call_dir, &brief::key(&a.text), &b)?;
+            brief::store(&call_dir, &a.key, &b)?;
             println!("{b}");
         }
         Cmd::Metrics { call_dirs } => {
@@ -431,7 +437,7 @@ async fn run(mut cfg: Config, config_path: Option<PathBuf>) -> Result<()> {
     // Until a call is opened: the profile alone.
     let profile = context::assemble(&cfg.profile_dir(), None, &cfg.user_context, &cfg.glossary);
     shared.glossary.write().unwrap().clone_from(&profile.glossary);
-    start_llm(&cfg, &shared, &profile.text);
+    start_llm(&cfg, &shared, &profile.text, &profile.key);
     // Calls left open at the last quit get their summary now.
     for dir in call::pending_summaries(&cfg) {
         call::summarize(&cfg, &shared, dir);
@@ -474,8 +480,8 @@ async fn run(mut cfg: Config, config_path: Option<PathBuf>) -> Result<()> {
 }
 
 /// The Claude side: the answerer and the translator, put into `shared`.
-fn start_llm(cfg: &Config, shared: &Arc<Shared>, context: &str) {
-    *shared.answerer.write().unwrap() = Some(answer::Answerer::start(cfg, shared.clone(), context));
+fn start_llm(cfg: &Config, shared: &Arc<Shared>, context: &str, key: &str) {
+    *shared.answerer.write().unwrap() = Some(answer::Answerer::start(cfg, shared.clone(), context, key));
     let translator = translate::Translator::start(cfg, shared.clone());
     if shared.status.lock().unwrap().translate {
         translator.warm();
@@ -511,7 +517,7 @@ fn reload_llm(cfg: &mut Config, path: Option<&std::path::Path>, (key, llm_key): 
     });
     *cfg = new;
     let profile = context::assemble(&cfg.profile_dir(), None, &cfg.user_context, &cfg.glossary);
-    start_llm(cfg, shared, &profile.text);
+    start_llm(cfg, shared, &profile.text, &profile.key);
     // The open call's context (or the profile) goes to the new tiers; the transcript stays.
     call::reload(cfg, shared);
     info!("LLM settings reloaded: model {}, quick {}, backend {:?} {}", cfg.model, cfg.quick_model, cfg.llm.backend, cfg.llm.provider);

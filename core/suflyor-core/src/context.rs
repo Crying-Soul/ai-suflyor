@@ -29,6 +29,8 @@ pub struct Meta {
     pub glossary: Vec<String>,
     /// Interview stage of a call: hr, tech, system_design, final (empty: not set).
     pub stage: String,
+    /// Isolated call: only this call and its folder; no profile, earlier calls or base glossary.
+    pub isolated: bool,
 }
 
 /// What the answers should stress at each interview stage (`Meta::stage`).
@@ -61,15 +63,15 @@ impl Node {
             .unwrap_or_default();
         let notes = std::fs::read_to_string(dir.join("context.md")).unwrap_or_default();
         let mut files = Vec::new();
-        if let Ok(rd) = std::fs::read_dir(dir.join("files")) {
-            let mut paths: Vec<PathBuf> = rd.flatten().map(|e| e.path()).filter(|p| p.is_file()).collect();
-            paths.sort();
-            for p in paths {
-                match file_text(&p) {
-                    Ok(Some(t)) => files.push((p.file_name().unwrap().to_string_lossy().into_owned(), t)),
-                    Ok(None) => {}
-                    Err(e) => warn!("{}: {e:#}", p.display()),
-                }
+        let fdir = dir.join("files");
+        let mut paths = Vec::new();
+        collect_files(&fdir, &fdir, &mut paths);
+        paths.sort_by(|a, b| a.0.cmp(&b.0));
+        for (name, p) in paths {
+            match file_text(&p) {
+                Ok(Some(t)) => files.push((name, t)),
+                Ok(None) => {}
+                Err(e) => warn!("{}: {e:#}", p.display()),
             }
         }
         Node { dir: dir.to_path_buf(), meta, notes, files }
@@ -80,6 +82,31 @@ impl Node {
             self.dir.file_name().map_or_else(Default::default, |n| n.to_string_lossy().into_owned())
         } else {
             self.meta.title.trim().to_string()
+        }
+    }
+}
+
+/// Files under `files/`, recursively, with `/`-separated names relative to `root`.
+/// The UI's `.text` extraction cache and symlinks are skipped.
+fn collect_files(root: &Path, dir: &Path, out: &mut Vec<(String, PathBuf)>) {
+    let Ok(rd) = std::fs::read_dir(dir) else { return };
+    for e in rd.flatten() {
+        let Ok(ft) = e.file_type() else { continue };
+        if ft.is_symlink() {
+            continue;
+        }
+        let name = e.file_name().to_string_lossy().into_owned();
+        if name == ".text" || name.contains('\\') || name.contains(':') {
+            continue;
+        }
+        let p = e.path();
+        if ft.is_dir() {
+            collect_files(root, &p, out);
+        } else if ft.is_file()
+            && let Ok(rel) = p.strip_prefix(root)
+        {
+            let name = rel.components().map(|c| c.as_os_str().to_string_lossy()).collect::<Vec<_>>().join("/");
+            out.push((name, p));
         }
     }
 }
@@ -162,6 +189,9 @@ fn tidy(s: &str) -> String {
 pub struct Assembled {
     /// The block appended to the system prompt (small context) and the brief's source material.
     pub text: String,
+    /// Hash of every loaded material, including files that did not fit in `text`: the brief cache
+    /// key must change when a skipped file changes.
+    pub key: String,
     /// `text` without the file documents: the system context when a brief stands in for the files.
     pub body: String,
     /// The files as retrieval chunks (`rag`): searched per question when the brief stands in.
@@ -169,8 +199,48 @@ pub struct Assembled {
     pub glossary: Vec<String>,
     pub parts: Vec<Part>,
     pub warnings: Vec<String>,
+    /// Documents that did not fit in the system prompt at all (reported as one warning).
+    pub skipped: usize,
+    /// Tokens kept free for notes that are not rendered yet, so documents cannot crowd them out.
+    pub(crate) reserve: u64,
+    /// The same reservation for the notes-only `body` block.
+    pub(crate) body_reserve: u64,
     pub title: String,
     pub folder: String,
+}
+
+/// FNV-1a over every loaded file, note and metadata: stable across builds and cheap.
+struct Fingerprint(u64);
+
+impl Fingerprint {
+    fn new() -> Self {
+        Self(0xcbf2_9ce4_8422_2325)
+    }
+
+    fn feed(&mut self, s: &str) {
+        for b in s.bytes() {
+            self.0 = (self.0 ^ u64::from(b)).wrapping_mul(0x0100_0000_01b3);
+        }
+        self.0 = (self.0 ^ 0xff).wrapping_mul(0x0100_0000_01b3);
+    }
+
+    fn hex(self) -> String {
+        format!("{:016x}", self.0)
+    }
+}
+
+fn feed_node(fp: &mut Fingerprint, tag: &str, node: &Node) {
+    fp.feed(tag);
+    fp.feed(&node.title());
+    fp.feed(&node.meta.stage);
+    for g in &node.meta.glossary {
+        fp.feed(g);
+    }
+    fp.feed(&node.notes);
+    for (name, text) in &node.files {
+        fp.feed(name);
+        fp.feed(text);
+    }
 }
 
 impl Assembled {
@@ -179,20 +249,20 @@ impl Assembled {
     }
 
     /// Cuts `body` to the per-document budget of what is left of the total; None when it does not
-    /// fit at all. `notes`: the budget is counted against `body` (the notes standing in for files).
-    fn fit(&mut self, name: &str, notes: bool, body: &str) -> Option<(String, bool)> {
+    /// fit at all. `used`: tokens already in the target block; `reserve`: tokens kept for later notes.
+    fn fit(&mut self, name: &str, notes: bool, body: &str, used: u64, reserve: u64) -> Option<(String, bool)> {
         let body = body.trim();
         if body.is_empty() {
             return None;
         }
-        let left = TOTAL_TOKENS.saturating_sub(if notes { tokens(&self.body) } else { self.tokens() });
+        let left = TOTAL_TOKENS.saturating_sub(used).saturating_sub(reserve);
         let cap = DOC_TOKENS.min(left);
-        if cap < 200 {
-            self.warnings.push(if notes {
-                format!("{name}: заметки не поместились, бюджет {TOTAL_TOKENS} токенов исчерпан")
+        if cap < 200 && !(notes && tokens(body) <= left) {
+            if notes {
+                self.warnings.push(format!("{name}: заметки не поместились, бюджет {TOTAL_TOKENS} токенов исчерпан"));
             } else {
-                format!("{name}: не поместилось, контекст уже {TOTAL_TOKENS} токенов")
-            });
+                self.skipped += 1;
+            }
             return None;
         }
         let (body, truncated) = cut(body, cap);
@@ -202,21 +272,47 @@ impl Assembled {
         Some((body, truncated))
     }
 
-    /// Adds `<tag attrs>body</tag>`, cut to the per-document and the total budget.
+    /// Adds a document block cut to the per-document and total budget, leaving room for notes.
     fn push(&mut self, name: String, tag: &str, attrs: &str, body: &str) {
-        let Some((body, truncated)) = self.fit(&name, false, body) else {
+        let used = self.tokens();
+        let reserve = self.reserve;
+        let Some((body, truncated)) = self.fit(&name, false, body, used, reserve) else {
             self.parts.push(Part { name, tokens: 0, truncated: true });
             return;
         };
+        self.push_block(&name, tag, attrs, &body, truncated);
+    }
+
+    /// Adds notes to `text` with priority over documents still waiting for room.
+    fn push_note(&mut self, name: String, tag: &str, attrs: &str, body: &str) {
+        let planned = note_slots(body);
+        let used = self.tokens();
+        let fitted = self.fit(&name, true, body, used, 0);
+        self.reserve = self.reserve.saturating_sub(planned);
+        let Some((body, truncated)) = fitted else {
+            self.parts.push(Part { name, tokens: 0, truncated: true });
+            return;
+        };
+        self.push_block(&name, tag, attrs, &body, truncated);
+    }
+
+    fn push_block(&mut self, name: &str, tag: &str, attrs: &str, body: &str, truncated: bool) {
         let open = if attrs.is_empty() { format!("<{tag}>") } else { format!("<{tag} {attrs}>") };
         self.text.push_str(&format!("{open}\n{body}\n</{tag}>\n\n"));
-        self.parts.push(Part { name, tokens: tokens(&body), truncated });
+        self.parts.push(Part { name: name.to_string(), tokens: tokens(body), truncated });
     }
 
     /// Appends a notes block to `body` (the system context when a brief stands in for the files).
-    /// The same budgets as the files: on this path the notes replace them in the system prompt.
-    fn push_body(&mut self, tag: &str, attrs: &str, body: &str) {
-        let Some((body, _)) = self.fit(tag, true, body) else { return };
+    /// `protect`: this block is one of the node notes reserved in `body_reserve`.
+    fn push_body(&mut self, tag: &str, attrs: &str, body: &str, protect: bool) {
+        let planned = if protect { note_slots(body) } else { 0 };
+        let reserve = if protect { self.body_reserve.saturating_sub(planned) } else { self.body_reserve };
+        let used = tokens(&self.body);
+        let fitted = self.fit(tag, true, body, used, reserve);
+        if protect {
+            self.body_reserve = self.body_reserve.saturating_sub(planned);
+        }
+        let Some((body, _)) = fitted else { return };
         let open = if attrs.is_empty() { format!("<{tag}>") } else { format!("<{tag} {attrs}>") };
         self.body.push_str(&format!("{open}\n{body}\n</{tag}>\n\n"));
     }
@@ -225,18 +321,27 @@ impl Assembled {
     /// still carries the node's title, so the model knows the company even from documents alone.
     /// `lead`: a line put before the notes (the stage of a call).
     fn push_node(&mut self, node: &Node, label: &str, source: &str, tag: &str, attrs: &str, lead: Option<&str>) {
-        let notes = if node.notes.trim().is_empty() { node.title() } else { node.notes.clone() };
-        let notes = match lead {
-            Some(l) => format!("{l}\n\n{notes}"),
-            None => notes,
-        };
-        self.push(format!("{label}: context.md"), tag, attrs, &notes);
-        self.push_body(tag, attrs, &notes);
+        let notes = node_notes(node, lead);
+        self.push_note(format!("{label}: context.md"), tag, attrs, &notes);
+        self.push_body(tag, attrs, &notes, true);
         for (name, text) in &node.files {
             self.push(format!("{label}: {name}"), "document", &format!("source=\"{source}\" name=\"{}\"", attr(name)), text);
             self.corpus.extend(rag::chunk(source, name, text));
         }
     }
+}
+
+fn node_notes(node: &Node, lead: Option<&str>) -> String {
+    let notes = if node.notes.trim().is_empty() { node.title() } else { node.notes.clone() };
+    match lead {
+        Some(l) => format!("{l}\n\n{notes}"),
+        None => notes,
+    }
+}
+
+/// Tokens reserved for one notes block including its XML wrapper and a small safety margin.
+fn note_slots(body: &str) -> u64 {
+    tokens(body.trim()).min(DOC_TOKENS).saturating_add(64)
 }
 
 fn attr(s: &str) -> String {
@@ -283,28 +388,55 @@ fn previous_summaries(call: &Path) -> Vec<(String, String)> {
 /// `fallback_about` is the old config `userContext`, used while no profile exists.
 pub fn assemble(profile_dir: &Path, call: Option<&Path>, fallback_about: &str, base_glossary: &[String]) -> Assembled {
     let mut a = Assembled::default();
+    let mut fp = Fingerprint::new();
     let profile = Node::load(profile_dir);
-    let about = if profile.notes.trim().is_empty() { fallback_about } else { profile.notes.as_str() };
-    a.push("Обо мне: context.md".into(), "about_user", "", about);
-    a.push_body("about_user", "", about);
-    for (name, text) in &profile.files {
-        a.push(format!("Обо мне: {name}"), "document", &format!("source=\"profile\" name=\"{}\"", attr(name)), text);
-        a.corpus.extend(rag::chunk("profile", name, text));
+    let call_node = call.map(Node::load);
+    let folder_node = call.and_then(folder_of).map(Node::load);
+    let isolated = call_node.as_ref().is_some_and(|n| n.meta.isolated);
+    let prev = if isolated { Vec::new() } else { call.map_or_default(previous_summaries) };
+    let about = if isolated {
+        ""
+    } else if profile.notes.trim().is_empty() {
+        fallback_about
+    } else {
+        profile.notes.as_str()
+    };
+    // Notes are small and must survive any amount of files: reserve room for them before documents.
+    let mut reserve = note_slots(about);
+    if let Some(f) = &folder_node {
+        reserve = reserve.saturating_add(note_slots(&node_notes(f, None)));
     }
-    let mut glossaries = vec![profile.meta.glossary.clone()];
+    if let Some(n) = &call_node {
+        let lead = stage_focus(n.meta.stage.trim());
+        reserve = reserve.saturating_add(note_slots(&node_notes(n, lead)));
+    }
+    a.reserve = reserve.min(TOTAL_TOKENS);
+    a.body_reserve = a.reserve;
 
-    if let Some(call) = call {
-        let node = Node::load(call);
+    if !isolated {
+        feed_node(&mut fp, "profile", &profile);
+        a.push_note("Обо мне: context.md".into(), "about_user", "", about);
+        a.push_body("about_user", "", about, true);
+        for (name, text) in &profile.files {
+            a.push(format!("Обо мне: {name}"), "document", &format!("source=\"profile\" name=\"{}\"", attr(name)), text);
+            a.corpus.extend(rag::chunk("profile", name, text));
+        }
+    }
+    let mut glossaries = if isolated { Vec::new() } else { vec![profile.meta.glossary.clone()] };
+
+    if let Some(node) = &call_node {
+        feed_node(&mut fp, "call", node);
         a.title = node.title();
-        if let Some(folder) = folder_of(call) {
-            let f = Node::load(folder);
+        if let Some(f) = &folder_node {
+            feed_node(&mut fp, "folder", f);
             a.folder = f.title();
-            a.push_node(&f, "Папка", "company", "company", &format!("name=\"{}\"", attr(&a.folder)), None);
-            let prev = previous_summaries(call);
-            if !prev.is_empty() {
+            a.push_node(f, "Папка", "company", "company", &format!("name=\"{}\"", attr(&a.folder)), None);
+            if !isolated && !prev.is_empty() {
                 let body = prev.iter().map(|(t, s)| format!("## {t}\n{}", s.trim())).collect::<Vec<_>>().join("\n\n");
+                fp.feed("previous_calls");
+                fp.feed(&body);
                 a.push("Прошлые звонки".into(), "previous_calls", "", &body);
-                a.push_body("previous_calls", "", &body);
+                a.push_body("previous_calls", "", &body, false);
             }
             glossaries.insert(0, f.meta.glossary.clone());
         }
@@ -313,10 +445,26 @@ pub fn assemble(profile_dir: &Path, call: Option<&Path>, fallback_about: &str, b
         if focus.is_some() {
             attrs.push_str(&format!(" stage=\"{}\"", node.meta.stage.trim()));
         }
-        a.push_node(&node, "Звонок", "call", "this_call", &attrs, focus);
+        a.push_node(node, "Звонок", "call", "this_call", &attrs, focus);
         glossaries.insert(0, node.meta.glossary.clone());
     }
-    glossaries.push(base_glossary.to_vec());
+    fp.feed("isolated");
+    fp.feed(if isolated { "1" } else { "0" });
+    if !isolated {
+        fp.feed("about");
+        fp.feed(fallback_about);
+        for g in base_glossary {
+            fp.feed(g);
+        }
+    }
+    if a.skipped > 0 {
+        a.warnings
+            .push(format!("Файлов не поместилось в системный промпт: {} (лимит {TOTAL_TOKENS} токенов); они ищутся по каждому вопросу через RAG.", a.skipped));
+    }
+    a.key = fp.hex();
+    if !isolated {
+        glossaries.push(base_glossary.to_vec());
+    }
     a.glossary = merge_glossary(&glossaries);
     a
 }
@@ -425,5 +573,91 @@ mod tests {
     fn folder_of_call() {
         assert_eq!(folder_of(Path::new("/d/folders/x/calls/c")), Some(Path::new("/d/folders/x")));
         assert_eq!(folder_of(Path::new("/d/elsewhere/c")), None);
+    }
+
+    #[test]
+    fn call_notes_survive_long_notes_and_previous_calls_in_body() {
+        let root = tempfile::tempdir().unwrap();
+        let big = "строка текста\n".repeat(20_000);
+        write(&root.path().join("profile/context.md"), &big);
+        let folder = root.path().join("folders/big");
+        write(&folder.join("context.md"), &big);
+        write(&folder.join("calls/2026-01-01-1000-old/summary.md"), &big);
+        let call = folder.join("calls/2026-12-15-1200-call");
+        write(&call.join("context.md"), "Интервьюер: Анна.");
+        let a = assemble(&root.path().join("profile"), Some(&call), "", &[]);
+        assert!(a.body.contains("<this_call title=\"2026-12-15-1200-call\">\nИнтервьюер: Анна."));
+        assert!(a.text.contains("<this_call title=\"2026-12-15-1200-call\">\nИнтервьюер: Анна."));
+    }
+
+    #[test]
+    fn key_changes_when_a_skipped_file_changes() {
+        let root = tempfile::tempdir().unwrap();
+        let p = root.path().join("profile");
+        let big = "строка текста\n".repeat(20_000); // ~94k tokens
+        for i in 0..4 {
+            write(&p.join(format!("files/doc{i}.txt")), &big);
+        }
+        let a = assemble(&p, None, "", &[]);
+        assert!(a.skipped > 0, "four 94k documents must skip something");
+        write(&p.join("files/doc3.txt"), "другой текст");
+        let b = assemble(&p, None, "", &[]);
+        assert_ne!(a.key, b.key);
+    }
+
+    #[test]
+    fn isolated_call_uses_only_the_call_and_its_folder() {
+        let root = tempfile::tempdir().unwrap();
+        let profile = root.path().join("profile");
+        write(&profile.join("context.md"), "Секрет профиля");
+        write(&profile.join("files/profile.md"), "Профильный файл");
+        write(&profile.join("meta.json"), r#"{"glossary":["ProfileTerm"]}"#);
+        let folder = root.path().join("folders/exam");
+        write(&folder.join("context.md"), "Материалы предмета");
+        write(&folder.join("files/course.md"), "Курс: Active Record");
+        write(&folder.join("meta.json"), r#"{"title":"Спиапс","glossary":["FolderTerm"]}"#);
+        write(&folder.join("calls/2026-01-01-1000-old/summary.md"), "Старый звонок");
+        let call = folder.join("calls/2026-12-15-1200-new");
+        write(&call.join("context.md"), "Вопрос теста");
+        write(&call.join("meta.json"), r#"{"title":"Тест","isolated":true,"glossary":["CallTerm"]}"#);
+        let a = assemble(&profile, Some(&call), "Старый userContext", &["BaseTerm".into()]);
+        assert!(!a.text.contains("about_user") && !a.text.contains("Секрет профиля") && !a.text.contains("Профильный файл"));
+        assert!(!a.text.contains("previous_calls") && !a.text.contains("Старый звонок"));
+        assert!(a.text.contains("<company name=\"Спиапс\">") && a.text.contains("Материалы предмета") && a.text.contains("Курс: Active Record"));
+        assert!(a.text.contains("<this_call title=\"Тест\">") && a.text.contains("Вопрос теста"));
+        assert_eq!(a.glossary, vec!["CallTerm", "FolderTerm"]);
+        assert!(!a.body.contains("Секрет профиля") && a.body.contains("Вопрос теста"));
+        assert!(a.corpus.iter().all(|c| c.source != "profile"), "{:?}", a.corpus.iter().map(|c| &c.source).collect::<Vec<_>>());
+    }
+
+    #[test]
+    fn notes_survive_a_folder_full_of_documents() {
+        let root = tempfile::tempdir().unwrap();
+        let folder = root.path().join("folders/big");
+        let call = folder.join("calls/2026-12-15-1200-call");
+        write(&folder.join("context.md"), "Вакансия: Go.");
+        write(&call.join("context.md"), "Интервьюер: Анна.");
+        let big = "строка текста\n".repeat(20_000); // ~94k tokens
+        for i in 0..6 {
+            write(&folder.join(format!("files/doc{i}.txt")), &big);
+        }
+        let a = assemble(&root.path().join("profile"), Some(&call), "", &[]);
+        assert!(a.text.contains("<company name=\"big\">\nВакансия: Go."), "{}", &a.text[..a.text.len().min(400)]);
+        assert!(a.text.contains("<this_call title=\"2026-12-15-1200-call\">\nИнтервьюер: Анна."));
+        assert!(a.tokens() <= TOTAL_TOKENS + 200);
+        assert!(!a.warnings.iter().any(|w| w.contains("заметки не поместились")), "{:?}", a.warnings);
+    }
+
+    #[test]
+    fn files_load_recursively_and_skip_the_text_cache() {
+        let root = tempfile::tempdir().unwrap();
+        let p = root.path().join("profile");
+        write(&p.join("files/a/b/deep.md"), "глубокий текст");
+        write(&p.join("files/a/.text/deep.md.txt"), "кэш");
+        write(&p.join("files/top.txt"), "верх");
+        let a = assemble(&p, None, "", &[]);
+        assert!(a.corpus.iter().any(|c| c.name == "a/b/deep.md" && c.text == "глубокий текст"));
+        assert!(a.corpus.iter().any(|c| c.name == "top.txt"));
+        assert!(!a.corpus.iter().any(|c| c.name.contains(".text")), "the extraction cache is not a document");
     }
 }

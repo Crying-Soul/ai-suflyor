@@ -74,7 +74,7 @@ pub struct Answerer {
     next_id: Arc<AtomicU64>,
     /// "them" finals, early decodes and resumes for auto-detect.
     auto: mpsc::UnboundedSender<Auto>,
-    /// `brief::key` of the context now in use: a brief made for an older one is not applied.
+    /// `context::Assembled::key` of the context now in use: a brief made for an older one is not applied.
     context_key: Arc<std::sync::Mutex<String>>,
     /// A call is open: a new system prompt goes to the prompt cache right away.
     warm_cache: Arc<AtomicBool>,
@@ -99,10 +99,10 @@ const COMPACT_TOKENS: u64 = 25_000;
 /// The newest part stays verbatim.
 const KEEP_TOKENS: u64 = 5_000;
 
-const NOTES_SYSTEM: &str = "You compress the earlier part of a live call (often a job interview) into notes for an assistant \
+const NOTES_SYSTEM: &str = "You compress the earlier part of a live call (call, exam, interview or online test) into notes for an assistant \
 that keeps helping the user in the same call. Lines starting with \"Q:\" are the other side, \"A:\" the user; \
 the transcript comes from speech recognition. Keep: topics covered, each question asked and the gist of the user's answer, \
-facts about the user, the company and the role, numbers and names, promises and open threads. \
+facts about the user, the company, the role or the task, numbers and names, promises and open threads. \
 Keep a separate list of the user's own claims: stories and projects told, numbers, salary or conditions named, \
 so later answers do not contradict them. \
 Merge the previous notes in. Terse bullet points in the language of the call, at most 500 words, no preamble.";
@@ -126,7 +126,7 @@ const AUTO_SETTLE_MS: u64 = 250;
 
 impl Answerer {
     /// `context`: the assembled context block (`context::assemble`) for the system prompt.
-    pub fn start(cfg: &Config, shared: Arc<Shared>, context: &str) -> Answerer {
+    pub fn start(cfg: &Config, shared: Arc<Shared>, context: &str, key: &str) -> Answerer {
         let cfg = Arc::new(cfg.clone());
         let tier = |tier: Tier, model: &str| {
             let system = llm::system_prompt(tier == Tier::Quick, context, &cfg.user_language);
@@ -141,7 +141,7 @@ impl Answerer {
             quick,
             next_id: shared.ids.clone(),
             auto,
-            context_key: Arc::new(std::sync::Mutex::new(crate::brief::key(context))),
+            context_key: Arc::new(std::sync::Mutex::new(key.to_string())),
             warm_cache: Default::default(),
             events: shared.events.clone(),
         };
@@ -154,6 +154,11 @@ impl Answerer {
     /// async, so a `build_brief` already past its last await cannot race the new context in.
     pub fn invalidate_context(&self) {
         *self.context_key.lock().unwrap() = String::new();
+    }
+
+    /// True while `key` is still the context in use (a late brief result for another call is dropped).
+    pub fn is_context(&self, key: &str) -> bool {
+        *self.context_key.lock().unwrap() == key
     }
 
     /// Stops the tiers (each after its answer in progress) and auto-detect: a new answerer takes over.
@@ -294,11 +299,12 @@ impl Answerer {
     }
 
     /// Both tiers restart on a system prompt with their context; the next ask resends the transcript.
-    /// `context`: the assembled context, the key a later brief must match. `full_context`: it, maybe with
-    /// prepared answers. `quick_context`: what the quick tier gets (the brief of a large context, or the full one).
-    /// `call_open`: a question is near, so the new prompts go to the prompt cache right away.
-    pub fn reconfigure(&self, context: &str, full_context: &str, quick_context: &str, call_open: bool) {
-        *self.context_key.lock().unwrap() = crate::brief::key(context);
+    /// `key`: the context fingerprint a later brief must match (`context::Assembled::key`).
+    /// `full_context`: it, maybe with prepared answers. `quick_context`: what the quick tier gets
+    /// (the brief of a large context, or the full one). `call_open`: a question is near, so the new
+    /// prompts go to the prompt cache right away.
+    pub fn reconfigure(&self, key: &str, full_context: &str, quick_context: &str, call_open: bool) {
+        *self.context_key.lock().unwrap() = key.to_string();
         self.warm_cache.store(call_open, Ordering::Relaxed);
         let lang = &self.cfg.user_language;
         let _ = self.full.send(Msg::Reconfigure { system: llm::system_prompt(false, full_context, lang), warm_cache: call_open });
@@ -314,8 +320,7 @@ impl Answerer {
             return false;
         }
         let warm = self.warm_cache.load(Ordering::Relaxed);
-        let quick_ctx = crate::brief::for_system(body, Some(brief));
-        let full_ctx = crate::brief::with_prepared(&quick_ctx, Some(brief));
+        let (full_ctx, quick_ctx) = crate::brief::tiers(body, Some(brief));
         let _ = self.full.send(Msg::Reconfigure { system: llm::system_prompt(false, &full_ctx, &self.cfg.user_language), warm_cache: warm });
         if let Some((tx, _)) = &self.quick {
             let _ = tx.send(Msg::Reconfigure { system: llm::system_prompt(true, &quick_ctx, &self.cfg.user_language), warm_cache: warm });
@@ -417,8 +422,8 @@ pub(crate) fn session(cfg: &Config, tier: Tier, system: String) -> Session {
         }
         Backend::Api => Session::Api(llm::api::ApiSession::new(cfg.anthropic_api_key.clone(), system, cfg.effort.clone(), max_tokens)),
         Backend::Openai => {
-            // Reasoning models spend part of the budget thinking even at low effort: the short tiers get headroom.
-            let max_tokens = if matches!(tier, Tier::Quick | Tier::Translate) { max_tokens * 4 } else { max_tokens };
+            // Reasoning models spend part of the budget thinking even at low effort: every tier gets headroom.
+            let max_tokens = max_tokens * 4;
             Session::OpenAi(llm::openai::OpenAiSession::new(
                 &cfg.llm.provider,
                 &cfg.llm.base_url,
@@ -456,7 +461,7 @@ impl AutoState {
         let mut segs = shared.transcript.lock().unwrap().clone();
         segs.push(seg);
         let (question, q_t) = llm::question(&segs);
-        if question == self.last_asked || !textproc::is_question(&question) {
+        if question == self.last_asked || !textproc::is_question(&question) || textproc::looks_incomplete(&question) {
             return;
         }
         self.retract_early(a, "a newer early question");
@@ -477,7 +482,11 @@ impl AutoState {
             }
             self.retract_early(a, "the final differs");
         }
-        if shared.them_speaking.load(Ordering::Relaxed) || question == self.last_asked || !textproc::is_question(&question) {
+        if shared.them_speaking.load(Ordering::Relaxed)
+            || question == self.last_asked
+            || !textproc::is_question(&question)
+            || textproc::looks_incomplete(&question)
+        {
             return;
         }
         info!("auto: question detected: {question}");
@@ -1264,6 +1273,33 @@ mod tests {
     /// Longer than `AUTO_SETTLE_MS` plus a mock answer.
     async fn settle() {
         tokio::time::sleep(Duration::from_millis(AUTO_SETTLE_MS + 200)).await;
+    }
+
+    #[tokio::test]
+    async fn a_cut_off_question_waits_for_the_rest_and_resumed_speech_ignores_early() {
+        let (a, shared, mut rx) = answerer(Duration::ZERO);
+        let mut st = AutoState::default();
+        let first = "Добрый день, Егор. Расскажите мне, пожалуйста,";
+        st.on_early(&a, &shared, them(0, first));
+        shared.transcript.lock().unwrap().push(them(0, first));
+        st.on_final(&a, &shared);
+        for (t, part) in [(2000, "что"), (4000, "такое")] {
+            shared.transcript.lock().unwrap().push(them(t, part));
+            st.on_final(&a, &shared);
+        }
+        tokio::time::sleep(Duration::from_millis(80)).await;
+        assert_eq!(drain(&mut rx).0, Vec::<String>::new(), "no answer to a cut-off question");
+        shared.transcript.lock().unwrap().push(them(6000, "типовое решение слоя бизнес-логики?"));
+        st.on_final(&a, &shared);
+        tokio::time::sleep(Duration::from_millis(80)).await;
+        assert_eq!(drain(&mut rx).0, vec!["1 Auto".to_string()]);
+
+        shared.them_speaking.store(true, Ordering::Relaxed);
+        st.on_early(&a, &shared, them(9000, "Что такое горутина?"));
+        tokio::time::sleep(Duration::from_millis(80)).await;
+        let (starts, _) = drain(&mut rx);
+        assert_eq!(starts.len(), 1, "a complete early question still answers at a pause while VAD is open: {starts:?}");
+        assert!(starts[0].ends_with("Early"), "{starts:?}");
     }
 
     #[tokio::test]

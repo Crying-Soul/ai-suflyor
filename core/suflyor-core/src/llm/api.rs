@@ -136,15 +136,27 @@ impl ApiSession {
         if self.key.is_empty() {
             return Err(super::fail(ErrorKind::Auth, "no Anthropic API key: set it in «Проверка готовности», or switch to the Claude Code connection"));
         }
-        // The user turn stays in history even if the answer fails: consecutive user turns are merged by the API.
-        self.messages.push(json!({"role": "user", "content": turn.content()}));
-        let body = self.body(model, &self.messages, self.max_tokens, true);
-        let resp = self.send(model, &body).await?;
-        let answer = read_stream(resp.bytes_stream(), out).await?;
-        if !answer.is_empty() {
-            self.messages.push(json!({"role": "assistant", "content": [{"type": "text", "text": answer}]}));
+        let user = json!({"role": "user", "content": turn.content()});
+        let mut messages = self.messages.clone();
+        messages.push(user.clone());
+        let body = self.body(model, &messages, self.max_tokens, true);
+        let result = async {
+            let resp = self.send(model, &body).await?;
+            read_stream(resp.bytes_stream(), out).await
         }
-        Ok(())
+        .await;
+        // Commit only a finished/errored turn: a cancelled future drops `user` with the local messages,
+        // so an orphan user turn does not pollute the next follow-up.
+        self.messages.push(user);
+        match result {
+            Ok(answer) => {
+                if !answer.is_empty() {
+                    self.messages.push(json!({"role": "assistant", "content": [{"type": "text", "text": answer}]}));
+                }
+                Ok(())
+            }
+            Err(e) => Err(e),
+        }
     }
 }
 
@@ -406,5 +418,23 @@ mod tests {
         let e = s.ask("m", &Turn::text("q"), &mut |_| {}).await.unwrap_err();
         assert_eq!(super::super::error_kind(&e), ErrorKind::Auth);
         assert!(s.messages.is_empty());
+    }
+
+    #[tokio::test]
+    async fn a_cancelled_turn_leaves_history_clean() {
+        use tokio::io::AsyncReadExt;
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("http://{}/v1/messages", listener.local_addr().unwrap());
+        let hold = tokio::spawn(async move {
+            let (mut sock, _) = listener.accept().await.unwrap();
+            let mut buf = [0u8; 4096];
+            let _ = sock.read(&mut buf).await;
+            tokio::time::sleep(Duration::from_secs(5)).await;
+        });
+        let mut s = session(url);
+        let dropped = tokio::time::timeout(Duration::from_millis(100), s.ask("claude-haiku-5-5", &Turn::text("q"), &mut |_| {})).await;
+        assert!(dropped.is_err(), "request hangs long enough to be dropped");
+        assert!(s.messages.is_empty(), "a cancelled turn must not leave an orphan user message");
+        hold.abort();
     }
 }
