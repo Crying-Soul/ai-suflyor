@@ -42,6 +42,7 @@ def main():
         if name in ("run", "all"):
             p.add_argument("--raw", action="store_true", help="skip text cleanup in the core")
             p.add_argument("--exe", help="suflyor-core.exe (default: release, else debug)")
+            p.add_argument("--config", default=str(ROOT / "config.json"), help="config.json for the core (default: repo root)")
         p.set_defaults(fn=fn)
     args = ap.parse_args()
     args.fn(args)
@@ -109,7 +110,7 @@ def cmd_run(a):
     rows = read_jsonl(MANIFEST)
     exe = find_exe(a.exe)
     print(f"{len(rows)} clips through {exe.name}{' (raw)' if a.raw else ''}", flush=True)
-    argv = [str(exe), "--config", "config.json", "transcribe"]
+    argv = [str(exe), "--config", str(Path(a.config).resolve()), "transcribe"]
     if a.raw:
         argv.append("--raw")
     proc = subprocess.run(argv + [r["wav"] for r in rows], cwd=ROOT, capture_output=True, text=True, encoding="utf-8")
