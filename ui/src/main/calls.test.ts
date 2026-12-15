@@ -98,6 +98,13 @@ test("templates, stage, brief and profile suggestions", async () => {
   assert.equal((await calls.node(data, c)).stage, "tech");
   calls.save(data, c, { title: "Тех", context: "x", glossary: [], stage: "bogus" });
   assert.equal((await calls.node(data, c)).stage, "");
+  calls.save(data, c, { title: "Тех", context: "x", glossary: [], isolated: true });
+  assert.equal((await calls.node(data, c)).isolated, true);
+  fs.writeFileSync(path.join(c, "brief.md"), "<!-- source: old -->\nстарое досье\n");
+  calls.save(data, c, { title: "Тех", context: "x", glossary: [], isolated: false });
+  assert.equal((await calls.node(data, c)).isolated, false);
+  assert.equal(JSON.parse(fs.readFileSync(path.join(c, "meta.json"), "utf8")).isolated, undefined);
+  assert.ok(!fs.existsSync(path.join(c, "brief.md")), "toggling isolation drops the stale brief");
 
   fs.writeFileSync(path.join(c, "brief.md"), "<!-- source: abc -->\n## Стек\nGo\n");
   assert.equal((await calls.node(data, c)).brief, "## Стек\nGo");
@@ -116,6 +123,49 @@ test("templates, stage, brief and profile suggestions", async () => {
   assert.throws(() => calls.addToProfile(data, c, "Знает Kafka Streams"));
   // «Из звонков» in the middle: the fact goes to the end of that section, not of the file.
   assert.equal(calls.withFact("## Из звонков\n- a\n\n## Как я говорю\nx\n", "b"), "## Из звонков\n- a\n- b\n\n## Как я говорю\nx\n");
+});
+
+test("folders are added recursively and keep relative paths", async () => {
+  const data = fs.mkdtempSync(path.join(os.tmpdir(), "suflyor-recursive-"));
+  try {
+    const folder = calls.createFolder(data, "Acme");
+    const call = calls.createCall(data, folder, "Tech");
+    const src = path.join(data, "course");
+    fs.mkdirSync(path.join(src, "sub", "deep"), { recursive: true });
+    fs.mkdirSync(path.join(src, ".text"), { recursive: true });
+    fs.writeFileSync(path.join(src, "sub", "deep", "note.md"), "глубокий");
+    fs.writeFileSync(path.join(src, "sub", "deep", "doc.pdf"), "pdf");
+    fs.writeFileSync(path.join(src, "root.txt"), "верх");
+    fs.writeFileSync(path.join(src, "sub", "skip.png"), "x");
+    fs.writeFileSync(path.join(src, ".text", "cached.txt"), "кэш");
+    const hidden = path.join(data, ".text");
+    fs.mkdirSync(hidden, { recursive: true });
+    fs.writeFileSync(path.join(hidden, "hidden.txt"), "скрыто");
+    assert.deepEqual(calls.addFiles(data, call, [src, hidden]), [path.join(call, "files", "course", "sub", "deep", "doc.pdf")]);
+    let files = (await calls.node(data, call)).files;
+    assert.deepEqual(
+      files.map((f) => f.name),
+      ["course/root.txt", "course/sub/deep/doc.pdf", "course/sub/deep/note.md"],
+    );
+    assert.equal(files[1]!.tokens, null, "nested PDF cache lookup");
+    assert.equal(files[2]!.tokens, 3);
+    // A hand-corrected extraction next to the nested PDF is counted and never listed.
+    const nestedCache = path.join(call, "files", "course", "sub", "deep", ".text");
+    fs.mkdirSync(nestedCache, { recursive: true });
+    fs.writeFileSync(path.join(nestedCache, "doc.pdf.txt"), "кэшpdf");
+    files = (await calls.node(data, call)).files;
+    assert.equal(files[1]!.tokens, 2);
+    assert.equal(calls.filePath(data, call, "course/sub/deep/note.md"), path.join(call, "files", "course", "sub", "deep", "note.md"));
+    assert.throws(() => calls.filePath(data, call, "course/../meta.json"));
+    assert.throws(() => calls.filePath(data, call, "../meta.json"));
+    calls.removeFile(data, call, "course/sub/deep/note.md");
+    assert.ok(fs.existsSync(path.join(call, "files", "course", "sub", "deep", "doc.pdf")));
+    calls.removeFile(data, call, "course/sub/deep/doc.pdf");
+    assert.ok(!fs.existsSync(path.join(call, "files", "course", "sub", "deep")));
+    assert.ok(fs.existsSync(path.join(call, "files", "course", "root.txt")));
+  } finally {
+    fs.rmSync(data, { recursive: true, force: true });
+  }
 });
 
 test("a call starts when first opened, not when created", async () => {

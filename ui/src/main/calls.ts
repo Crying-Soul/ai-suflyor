@@ -125,12 +125,26 @@ async function pdfCache(file: string): Promise<string | null> {
 
 async function files(dir: string): Promise<NodeFile[]> {
   const fdir = path.join(dir, "files");
-  const entries = (await fsp.readdir(fdir, { withFileTypes: true }).catch(() => [])).filter((d) => d.isFile() && CONTEXT_EXT.has(path.extname(d.name).toLowerCase()));
+  const entries: { rel: string; abs: string }[] = [];
+  const walk = async (base: string, relDir: string): Promise<void> => {
+    const nodes = await fsp.readdir(base, { withFileTypes: true }).catch(() => []);
+    for (const d of nodes.sort((a, b) => a.name.localeCompare(b.name))) {
+      if (d.isSymbolicLink()) continue;
+      const rel = relDir ? `${relDir}/${d.name}` : d.name;
+      const full = path.join(base, d.name);
+      if (d.isDirectory()) {
+        if (d.name === ".text") continue;
+        await walk(full, rel);
+      } else if (d.isFile() && CONTEXT_EXT.has(path.extname(d.name).toLowerCase())) {
+        entries.push({ rel, abs: full });
+      }
+    }
+  };
+  await walk(fdir, "");
   const list = await Promise.all(
-    entries.map(async (d) => {
-      const p = path.join(fdir, d.name);
-      const text = isDocument(d.name) ? await pdfCache(p) : await read(p);
-      return { name: d.name, size: (await fsp.stat(p)).size, tokens: text === null ? null : tokens(text) };
+    entries.map(async ({ rel, abs }) => {
+      const text = isDocument(rel) ? await pdfCache(abs) : await read(abs);
+      return { name: rel, size: (await fsp.stat(abs)).size, tokens: text === null ? null : tokens(text) };
     }),
   );
   return list.sort((a, b) => a.name.localeCompare(b.name));
@@ -169,6 +183,7 @@ export async function node(dataDir: string, dir: string): Promise<NodeData> {
     data.transcript = await transcript(dir);
     data.answers = (await read(path.join(dir, "answers.jsonl"))).split("\n").filter((l) => l.trim()).length;
     data.stage = typeof meta.stage === "string" ? meta.stage : "";
+    data.isolated = meta.isolated === true;
     // The first line is the core's cache key (`<!-- source: … -->`).
     data.brief = (await read(path.join(dir, "brief.md"))).replace(/^<!--[^\n]*-->\n/, "").trim() || undefined;
     data.suggestions = suggestions(data.summary);
@@ -185,6 +200,13 @@ export function save(dataDir: string, dir: string, patch: NodePatch): void {
   if (kind === "call" && patch.stage !== undefined) {
     if (STAGES.includes(patch.stage)) meta.stage = patch.stage;
     else delete meta.stage;
+  }
+  if (kind === "call" && patch.isolated !== undefined) {
+    const was = meta.isolated === true;
+    if (patch.isolated) meta.isolated = true;
+    else delete meta.isolated;
+    // The cached brief was built from the other mode's context (e.g. with the profile).
+    if ((patch.isolated === true) !== was) fs.rmSync(path.join(dir, "brief.md"), { force: true });
   }
   writeAtomic(metaPath, JSON.stringify(meta, null, 2) + "\n");
   writeAtomic(path.join(dir, "context.md"), patch.context);
@@ -257,33 +279,91 @@ export function addToProfile(dataDir: string, call: string, fact: string): void 
   writeAtomic(summaryPath, dropSuggestion(summary, fact));
 }
 
-/** Copies files into the node; returns the PDF and DOCX files that need text extraction. */
+/** Copies files into the node; directories are walked recursively (relative paths kept).
+ *  Returns the PDF and DOCX files that need text extraction. */
 export function addFiles(dataDir: string, dir: string, paths: string[]): string[] {
   kindOf(dataDir, dir);
   const fdir = path.join(dir, "files");
   fs.mkdirSync(fdir, { recursive: true });
   const pdfs: string[] = [];
-  for (const src of paths) {
-    const ext = path.extname(src).toLowerCase();
-    if (!CONTEXT_EXT.has(ext)) continue;
-    const dst = path.join(fdir, path.basename(src));
+  const root = path.resolve(fdir);
+  const safePart = (part: string) => Boolean(part) && part !== "." && part !== ".." && !part.includes("\\") && !part.includes(":") && !part.includes("\0");
+  const addFile = (src: string, rel: string) => {
+    const parts = rel.split("/");
+    if (!CONTEXT_EXT.has(path.extname(src).toLowerCase()) || !parts.every(safePart) || parts.includes(".text")) return;
+    const dst = path.resolve(root, ...parts);
+    if (!dst.startsWith(root + path.sep)) return;
+    fs.mkdirSync(path.dirname(dst), { recursive: true });
     fs.copyFileSync(src, dst);
     if (isDocument(dst)) pdfs.push(dst);
+  };
+  const walk = (base: string, relDir: string) => {
+    let nodes: fs.Dirent[];
+    try {
+      nodes = fs.readdirSync(base, { withFileTypes: true });
+    } catch {
+      return;
+    }
+    for (const d of nodes.sort((a, b) => a.name.localeCompare(b.name))) {
+      if (d.isSymbolicLink() || !safePart(d.name)) continue;
+      const full = path.join(base, d.name);
+      const rel = relDir ? `${relDir}/${d.name}` : d.name;
+      if (d.isDirectory()) {
+        if (d.name === ".text") continue;
+        walk(full, rel);
+      } else if (d.isFile()) {
+        addFile(full, rel);
+      }
+    }
+  };
+  for (const src of paths) {
+    let st: fs.Stats;
+    try {
+      st = fs.statSync(src);
+    } catch {
+      continue;
+    }
+    const srcRoot = path.resolve(src);
+    const rootName = path.basename(srcRoot);
+    if (st.isDirectory()) {
+      if (rootName && safePart(rootName) && rootName !== ".text") walk(srcRoot, rootName);
+    } else if (st.isFile()) addFile(src, path.basename(src));
   }
   return pdfs;
 }
 
-/** The file's path inside the node; a name with path parts is refused. */
+/** The file's path inside the node; relative names may have `/` parts, `..` is refused. */
 export function filePath(dataDir: string, dir: string, name: string): string {
   kindOf(dataDir, dir);
-  if (path.basename(name) !== name) throw new Error(`плохое имя файла: ${name}`);
-  return path.join(dir, "files", name);
+  const parts = name.split("/");
+  if (!name || parts.some((p) => !p || p === "." || p === ".." || p.includes("\\") || p.includes(":") || p.includes("\0"))) {
+    throw new Error(`плохое имя файла: ${name}`);
+  }
+  const root = path.resolve(dir, "files");
+  const resolved = path.resolve(root, ...parts);
+  if (!resolved.startsWith(root + path.sep)) throw new Error(`плохое имя файла: ${name}`);
+  return resolved;
 }
 
 export function removeFile(dataDir: string, dir: string, name: string): void {
   const p = filePath(dataDir, dir, name);
   fs.rmSync(p, { force: true });
-  fs.rmSync(path.join(path.dirname(p), ".text", `${name}.txt`), { force: true });
+  const parent = path.dirname(p);
+  fs.rmSync(path.join(parent, ".text", `${path.basename(p)}.txt`), { force: true });
+  try {
+    if (fs.existsSync(path.join(parent, ".text")) && !fs.readdirSync(path.join(parent, ".text")).length) fs.rmdirSync(path.join(parent, ".text"));
+  } catch {}
+  const root = path.resolve(dir, "files");
+  let d = parent;
+  while (d.startsWith(root + path.sep)) {
+    try {
+      if (fs.readdirSync(d).length) break;
+      fs.rmdirSync(d);
+    } catch {
+      break;
+    }
+    d = path.dirname(d);
+  }
 }
 
 /** Moves the old global settings into the profile once; the config keys are emptied after. */

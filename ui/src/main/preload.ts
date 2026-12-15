@@ -29,6 +29,7 @@ const api: RendererApi = {
     createFolder: (title) => ipcRenderer.invoke("calls:create-folder", title),
     createCall: (folder, title) => ipcRenderer.invoke("calls:create-call", folder, title),
     addFiles: (dir, paths) => ipcRenderer.invoke("calls:add-files", dir, paths),
+    addFolder: (dir) => ipcRenderer.invoke("calls:add-folder", dir),
     fileText: (dir, name) => ipcRenderer.invoke("calls:file-text", dir, name),
     removeFile: (dir, name) => ipcRenderer.invoke("calls:remove-file", dir, name),
     remove: (dir) => ipcRenderer.invoke("calls:remove", dir),

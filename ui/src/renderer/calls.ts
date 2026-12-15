@@ -16,7 +16,7 @@ const summarizing = new Set<string>();
 /** Saves the form on show (set by renderPane). */
 let saveForm: () => Promise<void> = async () => {};
 /** The form's values as typed, for a re-render that must keep unsaved edits. */
-let typed: (() => Pick<NodeData, "title" | "context" | "glossary" | "stage">) | null = null;
+let typed: (() => Pick<NodeData, "title" | "context" | "glossary" | "stage" | "isolated">) | null = null;
 
 /** The interview stages of a call (meta.json `stage`), as the select offers them. */
 const STAGE_LABEL: [string, string][] = [
@@ -41,7 +41,7 @@ function fail(e: unknown): void {
   setState("error", msg);
 }
 
-function setState(kind: "" | "pending" | "done" | "error", text: string): void {
+function setState(kind: "" | "pending" | "done" | "warn" | "error", text: string): void {
   const s = document.getElementById("save-state");
   if (!s) return;
   s.className = kind;
@@ -132,16 +132,39 @@ function button(text: string, cls: string, onclick: () => unknown): HTMLButtonEl
   return b;
 }
 
+/** The stage select and its reader (`undefined` for non-call nodes). */
+function stageSelect(n: NodeData): [HTMLSelectElement, () => string | undefined] {
+  const s = el("select", "select");
+  s.append(...STAGE_LABEL.map(([v, label]) => Object.assign(el("option", "", label), { value: v, selected: v === (n.stage ?? "") })));
+  return [s, () => (n.kind === "call" ? s.value : undefined)];
+}
+
+/** The isolated-call switch and its reader (`undefined` for non-call nodes). */
+function isolatedSwitch(n: NodeData, changed: () => void): [HTMLButtonElement, () => boolean | undefined] {
+  const b = el("button", { type: "button", className: "switch", textContent: n.isolated ? "Вкл." : "Выкл." });
+  b.setAttribute("role", "switch");
+  b.setAttribute("aria-checked", String(n.isolated === true));
+  b.onclick = () => {
+    const on = b.getAttribute("aria-checked") !== "true";
+    b.setAttribute("aria-checked", String(on));
+    b.textContent = on ? "Вкл." : "Выкл.";
+    changed();
+  };
+  return [b, () => (n.kind === "call" ? b.getAttribute("aria-checked") === "true" : undefined)];
+}
+
 function renderPane(n: NodeData): void {
   const head = el("header", "pane-head");
   const h = el("h2", "", n.title);
-  const kind = n.kind === "profile" ? "Для всех звонков" : n.kind === "folder" ? "Папка" : n.started ? `Звонок от ${new Date(n.started).toLocaleString("ru-RU", { dateStyle: "long", timeStyle: "short" })}` : "Звонок";
-  head.append(el("p", "kind", kind), h, el("p", "hint", KIND_NOTE[n.kind]));
+  const kindBase = n.kind === "profile" ? "Для всех звонков" : n.kind === "folder" ? "Папка" : n.started ? `Звонок от ${new Date(n.started).toLocaleString("ru-RU", { dateStyle: "long", timeStyle: "short" })}` : "Звонок";
+  const kindText = (isolated = n.isolated === true) => kindBase + (n.kind === "call" && isolated ? " · изолированный" : "");
+  const kindEl = el("p", "kind", kindText());
+  head.append(kindEl, h, el("p", "hint", KIND_NOTE[n.kind]));
 
   const actions = el("div", "pane-actions");
   const tools = el("div", "pane-tools");
+  const isLive = n.kind === "call" && live?.dir === n.dir;
   if (n.kind === "call") {
-    const isLive = live?.dir === n.dir;
     if (isLive) {
       actions.append(
         button("Завершить звонок", "btn", () => {
@@ -167,19 +190,18 @@ function renderPane(n: NodeData): void {
       }
     }
     tools.append(
-      button("Предпросмотр контекста", "tool", () => preview(n.dir)),
+      button("Предпросмотр контекста", "tool", () => preview(n)),
       button("Экспорт в Markdown", "tool", async () => {
         if (!(await nativeDialogOk())) return;
         api.calls.exportMd(n.dir).then((p) => p && setState("done", `Сохранено: ${p}`)).catch(fail);
       }),
-      moveControl(n, isLive),
     );
   } else if (n.kind === "folder") {
     actions.append(
       button("Новый звонок", "btn", async () => select(await api.calls.createCall(n.dir, "Новый звонок")).then(loadTree)),
     );
   } else {
-    tools.append(button("Предпросмотр контекста", "tool", () => preview(null)));
+    tools.append(button("Предпросмотр контекста", "tool", () => preview(n)));
   }
   head.append(...[actions, tools].filter((x) => x.childElementCount));
 
@@ -188,12 +210,19 @@ function renderPane(n: NodeData): void {
   const title = Object.assign(el("input", "input"), { type: "text", value: n.title, required: true });
   const notes = Object.assign(el("textarea", "textarea notes"), { value: n.context, rows: 9 });
   const glossary = Object.assign(el("textarea", "textarea"), { value: n.glossary.join("\n"), rows: 4 });
-  const stage = el("select", "select");
-  stage.append(...STAGE_LABEL.map(([v, label]) => Object.assign(el("option", "", label), { value: v, selected: v === (n.stage ?? "") })));
-  const stageValue = () => (n.kind === "call" ? stage.value : undefined);
-  typed = () => ({ title: title.value, context: notes.value, glossary: glossary.value.split("\n"), stage: stageValue() });
+  const [stage, stageValue] = stageSelect(n);
+  const [isolated, isolatedValue] = isolatedSwitch(n, () => {
+    dirty = true;
+    setState("pending", "Есть несохранённые изменения");
+  });
+  typed = () => ({ title: title.value, context: notes.value, glossary: glossary.value.split("\n"), stage: stageValue(), isolated: isolatedValue() });
   if (n.kind !== "profile") form.append(field("Название", title));
-  if (n.kind === "call") form.append(field("Этап", stage, "Подсказки делают акцент этапа: HR — мотивация и условия, техническое — точность и компромиссы."));
+  if (n.kind === "call") {
+    form.append(
+      field("Этап", stage, "Подсказки делают акцент этапа: HR — мотивация и условия, техническое — точность и компромиссы."),
+      field("Изолированный звонок", isolated, "Только этот звонок и папка проекта: «Обо мне», прошлые звонки и глобальный глоссарий не подключаются."),
+    );
+  }
   form.append(
     field("Заметки", notes, "Markdown. Claude читает это перед каждым ответом."),
     field("Глоссарий", glossary, "Один термин на строку: имена, продукты, технологии. Подсказывает Whisper, как их писать."),
@@ -204,13 +233,28 @@ function renderPane(n: NodeData): void {
     setState("pending", "Есть несохранённые изменения");
   });
   saveForm = async () => {
-    await api.calls.save(n.dir, { title: title.value, context: notes.value, glossary: glossary.value.split("\n"), stage: stageValue() });
+    const iso = isolatedValue();
+    const changed = n.kind === "call" && (iso === true) !== (n.isolated === true);
+    await api.calls.save(n.dir, { title: title.value, context: notes.value, glossary: glossary.value.split("\n"), stage: stageValue(), isolated: iso });
     dirty = false;
     n.title = n.kind === "profile" ? n.title : title.value.trim() || n.title;
     n.context = notes.value;
+    n.isolated = iso === true;
+    if (changed) n.brief = undefined;
+    // The pane may have been re-rendered from a temporary copy on a live event: keep `current` in sync
+    // so the next save or re-render does not revert the switch/notes.
+    if (current?.dir === n.dir) {
+      current.title = n.title;
+      current.context = n.context;
+      current.isolated = n.isolated;
+      if (changed) current.brief = undefined;
+    }
     h.textContent = n.title;
-    setState("done", live?.dir || n.kind === "profile" ? "Сохранено. Контекст обновлён." : "Сохранено.");
+    kindEl.textContent = kindText(n.isolated);
     await loadTree();
+    // Toggling isolation invalidates the brief: show the call without the stale one.
+    if (changed && current?.dir === n.dir) await select(n.dir);
+    setState("done", live?.dir || n.kind === "profile" ? "Сохранено. Контекст обновлён." : "Сохранено.");
   };
   form.addEventListener("submit", (e) => {
     e.preventDefault();
@@ -226,6 +270,7 @@ function renderPane(n: NodeData): void {
   state.id = "save-state";
   state.setAttribute("role", "status");
   footer.append(state);
+  if (n.kind === "call") footer.append(button("Перенести", "btn-ghost", () => moveCall(n, isLive)));
   if (n.kind !== "profile") footer.append(button(n.kind === "folder" ? "Удалить папку" : "Удалить звонок", "btn-ghost", () => remove(n)));
   footer.append(save);
 
@@ -240,38 +285,106 @@ function renderPane(n: NodeData): void {
   pane.replaceChildren(body, footer);
 }
 
-/** A folder picker and a button that moves the call there (not the open one: the core writes into it). */
-function moveControl(n: NodeData, isLive: boolean): HTMLElement {
-  const here = tree.folders.find((f) => f.calls.some((c) => c.dir === n.dir));
-  const others = tree.folders.filter((f) => f !== here);
-  const box = el("div", "move");
-  // Said, not just missing: the user looking for «Перенести» learns why it is not there.
-  const say = (text: string) => {
-    box.append(el("span", "hint", text));
-    return box;
-  };
-  if (isLive) return say("Перенести можно после «Завершить звонок».");
-  if (!others.length) return say("Перенести некуда: другой папки нет.");
+/** An in-page dialog with a folder select; resolves to the chosen folder or null. */
+function askMoveFolder(folders: CallsTree["folders"]): Promise<string | null> {
+  const d = el("dialog", "confirm");
   const pick = el("select", "select");
   pick.setAttribute("aria-label", "Папка, куда перенести звонок");
-  pick.append(...others.map((f) => Object.assign(el("option", "", f.title), { value: f.dir })));
-  box.append(
-    pick,
-    button("Перенести", "btn-ghost small", async () => {
-      if (dirty && !(await askConfirm("Перенести без сохранения изменений?", "Перенести", "Отмена", true))) return;
-      try {
-        const to = await api.calls.move(n.dir, pick.value);
-        dirty = false;
-        current = null;
-        await loadTree();
-        await select(to);
-        setState("done", `Перенесено в «${pick.selectedOptions[0]!.textContent}».`);
-      } catch (err) {
-        fail(err);
-      }
-    }),
-  );
-  return box;
+  pick.append(...folders.map((f) => Object.assign(el("option", "", f.title), { value: f.dir })));
+  const row = el("div", "confirm-actions");
+  const cancel = el("button", "btn-ghost", "Отмена");
+  cancel.type = "button";
+  const ok = el("button", "btn", "Перенести");
+  ok.type = "button";
+  row.append(cancel, ok);
+  d.append(el("p", "", "Куда перенести звонок?"), pick, row);
+  document.body.append(d);
+  d.showModal();
+  pick.focus();
+  let closed = false;
+  return new Promise((resolve) => {
+    const done = (v: string | null) => {
+      if (closed) return;
+      closed = true;
+      resolve(v);
+      d.classList.add("closing");
+      setTimeout(() => {
+        d.close();
+        d.remove();
+      }, 120);
+    };
+    cancel.onclick = () => done(null);
+    ok.onclick = () => done(pick.value);
+    d.addEventListener("cancel", (e) => {
+      e.preventDefault();
+      done(null);
+    });
+  });
+}
+
+/** Moves a call to another folder via a dialog; not the live call (the core writes into it). */
+async function moveCall(n: NodeData, isLive: boolean): Promise<void> {
+  if (isLive) {
+    await askConfirm("Перенести можно после «Завершить звонок».", "Понятно", null);
+    return;
+  }
+  const here = tree.folders.find((f) => f.calls.some((c) => c.dir === n.dir));
+  const others = tree.folders.filter((f) => f !== here);
+  if (!others.length) {
+    await askConfirm("Перенести некуда: другой папки нет.", "Понятно", null);
+    return;
+  }
+  const to = await askMoveFolder(others);
+  if (!to) return;
+  if (dirty && !(await askConfirm("Перенести без сохранения изменений?", "Перенести", "Отмена", true))) return;
+  const title = others.find((f) => f.dir === to)?.title ?? "";
+  try {
+    const moved = await api.calls.move(n.dir, to);
+    dirty = false;
+    current = null;
+    await loadTree();
+    await select(moved);
+    setState("done", `Перенесено в «${title}».`);
+  } catch (err) {
+    fail(err);
+  }
+}
+
+/** The one «Добавить файлы» button asks files or folder where the OS cannot mix them. */
+function askAddKind(): Promise<"files" | "folder" | null> {
+  const d = el("dialog", "confirm");
+  const row = el("div", "confirm-actions");
+  const cancel = el("button", "btn-ghost", "Отмена");
+  cancel.type = "button";
+  const folder = el("button", "btn-ghost", "Папку…");
+  folder.type = "button";
+  const files = el("button", "btn", "Файлы…");
+  files.type = "button";
+  row.append(cancel, folder, files);
+  d.append(el("p", "", "Что добавить? Папка добавится со всеми вложенными файлами."), row);
+  document.body.append(d);
+  d.showModal();
+  files.focus();
+  let closed = false;
+  return new Promise((resolve) => {
+    const done = (v: "files" | "folder" | null) => {
+      if (closed) return;
+      closed = true;
+      resolve(v);
+      d.classList.add("closing");
+      setTimeout(() => {
+        d.close();
+        d.remove();
+      }, 120);
+    };
+    cancel.onclick = () => done(null);
+    folder.onclick = () => done("folder");
+    files.onclick = () => done("files");
+    d.addEventListener("cancel", (e) => {
+      e.preventDefault();
+      done(null);
+    });
+  });
 }
 
 function filesField(n: NodeData): HTMLElement {
@@ -291,8 +404,12 @@ function filesField(n: NodeData): HTMLElement {
     );
     list.append(li);
   }
-  const add = button("Добавить файлы", "btn-ghost", async () => (await nativeDialogOk(" Файлы можно перетащить в поле без него.")) && addFiles(n));
-  box.append(list, add, el("p", "hint", "MD, TXT, PDF или DOCX. Можно перетащить сюда. Текст PDF и DOCX лежит рядом в files/.text и правится руками."));
+  const add = button("Добавить файлы", "btn-ghost", async () => {
+    if (!(await nativeDialogOk(" Файлы и папки можно перетащить в поле без него."))) return;
+    const kind = api.isMac ? "files" : await askAddKind();
+    if (kind) await addFiles(n, undefined, kind === "folder");
+  });
+  box.append(list, add, el("p", "hint", "MD, TXT, PDF или DOCX. Папки добавляются со всеми вложенными файлами; можно перетащить сюда. Текст PDF и DOCX лежит рядом с файлом в .text и правится руками."));
   // Drop anywhere on the field.
   box.addEventListener("dragover", (e) => {
     e.preventDefault();
@@ -326,18 +443,20 @@ async function nativeDialogOk(hint = ""): Promise<boolean> {
   return askConfirm(`Идёт звонок. Окно выбора файла Windows видно в демонстрации экрана.${hint}`, "Открыть всё равно", "Отмена");
 }
 
-async function addFiles(n: NodeData, paths?: string[]): Promise<void> {
-  setState("pending", "Добавляю файлы…");
+async function addFiles(n: NodeData, paths?: string[], folder = false): Promise<void> {
+  setState("pending", folder ? "Добавляю папку…" : "Добавляю файлы…");
   let err: unknown = null;
+  let added = false;
   try {
-    await api.calls.addFiles(n.dir, paths);
+    added = folder ? await api.calls.addFolder(n.dir) : await api.calls.addFiles(n.dir, paths);
   } catch (e) {
     err = e;
   }
   // Copied files show up even when a PDF failed to extract.
   await refreshFiles(n);
   if (err) fail(err);
-  else setState("done", "Файлы добавлены.");
+  else if (added) setState("done", folder ? "Папка добавлена." : "Добавлено.");
+  else setState("", "");
 }
 
 /** Starts (or continues) a call: unsaved notes are saved first, another open call ends with its summary. */
@@ -460,12 +579,13 @@ function view(title: string, note: string, text: string): void {
 async function showFile(n: NodeData, name: string): Promise<void> {
   const text = await api.calls.fileText(n.dir, name);
   const doc = /\.(pdf|docx)$/i.exec(name)?.[1]?.toUpperCase();
-  view(name, doc ? `Текст, извлечённый из ${doc}. Если он кривой, поправьте файл в files/.text.` : "", text);
+  view(name, doc ? `Текст, извлечённый из ${doc}. Если он кривой, поправьте файл рядом в .text.` : "", text);
 }
 
-async function preview(dir: string | null): Promise<void> {
+async function preview(n: NodeData | null): Promise<void> {
+  if (n && dirty) await saveForm();
   setState("pending", "Собираю контекст…");
-  const out = await api.calls.preview(dir);
+  const out = await api.calls.preview(n && n.kind !== "profile" ? n.dir : null);
   setState("", "");
   const [stats, ...rest] = out.split("\n\n");
   view("Что получит Claude", stats!, rest.join("\n\n"));
@@ -484,7 +604,10 @@ api.onEvent((e) => {
     loadTree().catch(fail);
     // The live state changes the buttons; unsaved notes must survive that re-render.
     if (current) renderPane(dirty && typed ? { ...current, ...typed() } : current);
-    if (e.warnings.length) setState("error", e.warnings.join(". "));
+    if (e.warnings.length) {
+      const more = e.warnings.length > 1 ? ` (+${e.warnings.length - 1})` : "";
+      setState("warn", `${e.warnings[0]}${more}`);
+    }
   } else if (e.ev === "summary") {
     summarizing.delete(e.dir);
     loadTree().catch(fail);

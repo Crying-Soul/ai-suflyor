@@ -38,22 +38,63 @@ function contextChanged(dir: string): void {
   if (inUse) d.core.send({ cmd: "reload_context" });
 }
 
-async function addFiles(dir: string, paths?: string[]): Promise<void> {
-  if (!paths?.length) {
-    const r = await dialog.showOpenDialog(wins.calls ?? BrowserWindow.getFocusedWindow()!, {
-      title: "Файлы контекста",
-      properties: ["openFile", "multiSelections"],
-      filters: [{ name: "Документы", extensions: ["md", "txt", "pdf", "docx"] }],
-    });
-    if (r.canceled) return;
-    paths = r.filePaths;
-  }
+async function importPaths(dir: string, paths: string[]): Promise<void> {
   const failed: string[] = [];
   for (const pdf of calls.addFiles(d.dataDir(), dir, paths)) {
     await d.runCore(["extract", pdf], 120_000).catch((e) => failed.push(`${path.basename(pdf)}: ${e.message}`));
   }
   contextChanged(dir);
   if (failed.length) throw new Error(`Текст не извлечён. ${failed.join("; ")}`);
+}
+
+/** Last directory picked in an import dialog, kept across launches in userData. */
+function lastImportDir(): string | undefined {
+  try {
+    const p = fs.readFileSync(path.join(app.getPath("userData"), "import-dir.txt"), "utf8").trim();
+    if (p && fs.statSync(p).isDirectory()) return p;
+  } catch {}
+  return undefined;
+}
+
+function rememberImportDir(paths: string[]): void {
+  const first = paths[0];
+  if (!first) return;
+  try {
+    const dir = fs.statSync(first).isDirectory() ? first : path.dirname(first);
+    fs.writeFileSync(path.join(app.getPath("userData"), "import-dir.txt"), dir);
+  } catch {}
+}
+
+async function addFiles(dir: string, paths?: string[]): Promise<boolean> {
+  if (!paths?.length) {
+    const start = lastImportDir();
+    const properties: ("openFile" | "openDirectory" | "multiSelections")[] =
+      process.platform === "darwin" ? ["openFile", "openDirectory", "multiSelections"] : ["openFile", "multiSelections"];
+    const r = await dialog.showOpenDialog(wins.calls ?? BrowserWindow.getFocusedWindow()!, {
+      title: "Файлы контекста",
+      ...(start ? { defaultPath: start } : {}),
+      properties,
+      filters: [{ name: "Документы", extensions: ["md", "txt", "pdf", "docx"] }],
+    });
+    if (r.canceled) return false;
+    rememberImportDir(r.filePaths);
+    paths = r.filePaths;
+  }
+  await importPaths(dir, paths);
+  return true;
+}
+
+async function addFolder(dir: string): Promise<boolean> {
+  const start = lastImportDir();
+  const r = await dialog.showOpenDialog(wins.calls ?? BrowserWindow.getFocusedWindow()!, {
+    title: "Папки контекста",
+    ...(start ? { defaultPath: start } : {}),
+    properties: ["openDirectory", "multiSelections"],
+  });
+  if (r.canceled) return false;
+  rememberImportDir(r.filePaths);
+  await importPaths(dir, r.filePaths);
+  return true;
 }
 
 async function fileText(dir: string, name: string): Promise<string> {
@@ -81,6 +122,7 @@ export function registerCallsIpc(deps: CallsDeps): void {
   ipcMain.handle("calls:create-folder", (_e, title: string) => calls.createFolder(d.dataDir(), title));
   ipcMain.handle("calls:create-call", (_e, folder: string, title: string) => calls.createCall(d.dataDir(), folder, title));
   ipcMain.handle("calls:add-files", (_e, dir: string, paths?: string[]) => addFiles(dir, paths));
+  ipcMain.handle("calls:add-folder", (_e, dir: string) => addFolder(dir));
   ipcMain.handle("calls:file-text", (_e, dir: string, name: string) => fileText(dir, name));
   ipcMain.handle("calls:remove-file", (_e, dir: string, name: string) => {
     calls.removeFile(d.dataDir(), dir, name);
