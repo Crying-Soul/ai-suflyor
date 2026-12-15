@@ -19,6 +19,16 @@ export const wins: {
   ready: BrowserWindow | null;
 } = { overlays: {}, settings: null, calls: null, ready: null };
 const overlays = wins.overlays;
+/** Overlay pages load while hidden; they are shown once the startup readiness check is known. */
+let overlaysAllowed = true;
+const overlayReady = new WeakSet<BrowserWindow>();
+/** Debug mode: windows stay visible in capture (the normal mode hides them from shares and OBS). */
+let captureVisible = false;
+
+export function setCaptureVisible(visible: boolean): void {
+  captureVisible = visible;
+  for (const w of BrowserWindow.getAllWindows()) w.setContentProtection(!visible);
+}
 
 /** Per theme: the window background before the page paints and the native caption buttons (each theme's paper and ink in sRGB). */
 const CHROME: Record<ThemeId, { paper: string; symbol: string }> = {
@@ -164,10 +174,11 @@ export function createOverlay(name: OverlayName, replay: (w: BrowserWindow) => v
     w.setIgnoreMouseEvents(clickThrough, { forward: true });
     w.on("page-title-updated", (e) => e.preventDefault());
   }
-  w.setContentProtection(true);
+  w.setContentProtection(!captureVisible);
   load(w, name);
   w.once("ready-to-show", () => {
-    if (!separateTranscript) w.showInactive();
+    overlayReady.add(w);
+    if (!separateTranscript && overlaysAllowed) w.showInactive();
   });
   if (separateTranscript) {
     w.on("close", (e) => {
@@ -188,6 +199,16 @@ export function createOverlay(name: OverlayName, replay: (w: BrowserWindow) => v
   w.on("resized", save);
   w.on("closed", () => delete overlays[name]);
   overlays[name] = w;
+}
+
+/** Startup readiness resolved: show the overlays that already loaded while hidden. */
+export function setOverlaysAllowed(allow: boolean): void {
+  overlaysAllowed = allow;
+  if (!allow) return;
+  for (const [name, w] of Object.entries(overlays) as [OverlayName, BrowserWindow][]) {
+    if ((name === "transcript" && isMac) || w.isDestroyed() || !overlayReady.has(w)) continue;
+    if (!w.isVisible()) w.showInactive();
+  }
 }
 
 // ---------- in-call comfort: presets, click-through, zoom ----------
@@ -265,7 +286,7 @@ function openUtility(name: "settings" | "calls" | "ready", page: string, size: {
     webPreferences: webPreferences(),
   });
   w.once("ready-to-show", () => isMac ? raise(w) : w.show());
-  w.setContentProtection(true);
+  w.setContentProtection(!captureVisible);
   load(w, page, section);
   w.on("closed", () => (wins[name] = null));
   wins[name] = w;
@@ -286,7 +307,7 @@ export function toggleWindows(): void {
   const anyVisible = all.some((w) => w.isVisible());
   for (const w of all) {
     if (anyVisible) w.hide();
-    else w.showInactive();
+    else if (overlaysAllowed && overlayReady.has(w)) w.showInactive();
   }
 }
 

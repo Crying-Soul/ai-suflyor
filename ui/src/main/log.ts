@@ -20,18 +20,61 @@ export function prune(dir: string, now = Date.now(), keepDays = KEEP_DAYS): stri
   return removed;
 }
 
+/** Buffered log file writer: lines collect briefly and go out as one append per file per batch. */
+export function createLogSink(dir: string, delayMs = 100) {
+  const pending = new Map<string, string[]>();
+  let timer: NodeJS.Timeout | null = null;
+  const flush = () => {
+    if (timer) {
+      clearTimeout(timer);
+      timer = null;
+    }
+    if (!pending.size) return;
+    const entries = [...pending];
+    pending.clear();
+    for (const [file, lines] of entries) {
+      try {
+        fs.appendFileSync(file, lines.join(""));
+      } catch {
+        // a full or locked disk must not crash the app
+      }
+    }
+  };
+  const log = (now: Date, line: string) => {
+    const file = path.join(dir, `${day(now)}.log`);
+    let lines = pending.get(file);
+    if (!lines) {
+      lines = [];
+      pending.set(file, lines);
+    }
+    lines.push(line);
+    if (!timer) {
+      timer = setTimeout(() => {
+        timer = null;
+        flush();
+      }, delayMs);
+    }
+  };
+  return { log, flush };
+}
+
+let sink: ReturnType<typeof createLogSink> | null = null;
+
+/** Writes pending lines synchronously before an immediate exit (hand-over, crash, quit). */
+export function flushLogs(): void {
+  sink?.flush();
+}
+
 /** Tees console.log/warn/error into the day's file. */
 export function startLogs(dir: string): void {
   fs.mkdirSync(dir, { recursive: true });
   prune(dir);
-  // Synchronous: the original exe logs the hand-over to the renamed copy and exits at once (app.exit).
+  const buffered = createLogSink(dir);
+  sink = buffered;
   const write = (level: string, args: unknown[]) => {
     const now = new Date();
-    try {
-      fs.appendFileSync(path.join(dir, `${day(now)}.log`), `${now.toTimeString().slice(0, 8)}.${String(now.getMilliseconds()).padStart(3, "0")} ${level} ${format(...args)}\n`);
-    } catch {
-      // a full or locked disk must not crash the app
-    }
+    const time = `${now.toTimeString().slice(0, 8)}.${String(now.getMilliseconds()).padStart(3, "0")}`;
+    buffered.log(now, `${time} ${level} ${format(...args)}\n`);
   };
   for (const level of ["log", "warn", "error"] as const) {
     const orig = console[level].bind(console);

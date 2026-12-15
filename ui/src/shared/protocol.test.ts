@@ -18,4 +18,7 @@ test("saved settings: hotkeys re-register, Claude settings reload live, the rest
   assert.equal(applyPlan(["model"], false), "restart", "no core running: start one");
   assert.equal(applyPlan(["model", "vad.minSilenceMs"], true), "restart", "one key that needs a restart is enough");
   assert.equal(applyPlan(["stt.model"], true), "restart");
+  assert.equal(applyPlan(["debug.captureVisible"], true), "local");
+  assert.equal(applyPlan(["debug.captureVisible"], false), "local", "no core needed for a UI-only setting");
+  assert.equal(applyPlan(["model", "debug.captureVisible"], true), "live");
 });

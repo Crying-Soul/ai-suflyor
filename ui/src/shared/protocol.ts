@@ -18,14 +18,20 @@ export type CoreEvent =
 /** Config keys the core applies without a restart (`reload_llm`): the LLM side only. Others
  * (audio, speech recognition, paths) restart the core. */
 const LIVE_KEYS = ["anthropicApiKey", "model", "altModel", "quickModel", "effort", "twoTier", "answerMode", "autoDetect", "translate", "userLanguage"];
+const LOCAL_KEYS = ["debug.captureVisible"];
 export const appliesLive = (key: string): boolean => LIVE_KEYS.includes(key) || key.startsWith("llm.") || key.startsWith("claudeCode.");
+/** Settings applied by the UI main process alone: no core reload or restart. */
+export const appliesLocally = (key: string): boolean => key.startsWith("hotkeys.") || LOCAL_KEYS.includes(key);
+export const appliesWithoutRestart = (key: string): boolean => appliesLocally(key) || appliesLive(key);
 
-/** How saved keys take effect: hotkeys alone only re-register (an answer in progress goes on), Claude
- * settings reload in a running core (`reload_llm`), anything else restarts it. */
-export function applyPlan(keys: string[], coreRunning: boolean): "hotkeys" | "live" | "restart" {
+/** How saved keys take effect: hotkeys alone only re-register (an answer in progress goes on), UI-only
+ * settings apply in the main process, Claude settings reload in a running core (`reload_llm`),
+ * anything else restarts it. */
+export function applyPlan(keys: string[], coreRunning: boolean): "hotkeys" | "local" | "live" | "restart" {
   const hotkey = (k: string) => k.startsWith("hotkeys.");
   if (keys.every(hotkey)) return "hotkeys";
-  return coreRunning && keys.every((k) => hotkey(k) || appliesLive(k)) ? "live" : "restart";
+  if (keys.every(appliesLocally)) return "local";
+  return coreRunning && keys.every(appliesWithoutRestart) ? "live" : "restart";
 }
 
 export interface LlmCheckRequest {
@@ -56,7 +62,7 @@ export interface SaveResult {
   error?: string;
   /** Saved, with something the user should know. */
   note?: string;
-  /** Applied without restarting the core (Claude settings only). */
+  /** Applied without restarting the core (Claude settings or UI-only settings). */
   live?: boolean;
 }
 

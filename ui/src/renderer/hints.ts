@@ -73,6 +73,8 @@ interface Turn {
   quick: HTMLElement;
   full: HTMLElement;
   text: Record<"quick" | "full", string>;
+  /** What is on screen last: deltas on one tier must not re-render the other. */
+  painted: Record<"quick" | "full", string>;
   /** A failed answer: its kind and raw cause. */
   error: Record<"quick" | "full", { kind?: ErrorKind; raw: string } | null>;
   /** The user's rating: 1 useful, -1 not. */
@@ -186,7 +188,16 @@ function newTurn(id: number, question: string, trigger: string): Turn {
     card.classList.toggle("open");
   });
   turnsEl.prepend(card);
-  const turn: Turn = { card, state, quick, full, text: { quick: "", full: "" }, error: { quick: null, full: null }, rating: null };
+  const turn: Turn = {
+    card,
+    state,
+    quick,
+    full,
+    text: { quick: "", full: "" },
+    painted: { quick: "", full: "" },
+    error: { quick: null, full: null },
+    rating: null,
+  };
   turns.set(id, turn);
   current = id;
   show(id);
@@ -223,10 +234,19 @@ function failure({ kind, raw }: { kind?: ErrorKind; raw: string }): HTMLElement 
 }
 
 function paint(t: Turn): void {
-  t.quick.replaceChildren(t.error.quick ? failure(t.error.quick) : t.text.quick);
-  t.quick.classList.toggle("error", Boolean(t.error.quick));
-  patch(t.full, render(t.text.full));
-  if (t.error.full) t.full.append(failure(t.error.full));
+  const errorKey = (e: { kind?: string; raw: string } | null) => (e ? `${e.kind ?? ""}\u0000${e.raw}` : "");
+  const quickKey = `${errorKey(t.error.quick)}\u0000${t.text.quick}`;
+  if (t.painted.quick !== quickKey) {
+    t.painted.quick = quickKey;
+    t.quick.replaceChildren(t.error.quick ? failure(t.error.quick) : t.text.quick);
+    t.quick.classList.toggle("error", Boolean(t.error.quick));
+  }
+  const fullKey = `${errorKey(t.error.full)}\u0000${t.text.full}`;
+  if (t.painted.full !== fullKey) {
+    t.painted.full = fullKey;
+    patch(t.full, render(t.text.full));
+    if (t.error.full) t.full.append(failure(t.error.full));
+  }
 }
 
 /** Replaces `target`'s children with `next`, keeping the leading ones that did not change: a streaming
@@ -420,6 +440,7 @@ function onAnswerStart(e: Extract<CoreEvent, { ev: "answer_start" }>): void {
   answers.set(e.id, { turn: e.turn, tier });
   t.text[tier] = "";
   t.error[tier] = null;
+  t.painted[tier] = "";
   schedule(t);
   setTurnState(t, "answering");
   setPhase("answering");
@@ -448,6 +469,7 @@ function onAnswerEnd(e: Extract<CoreEvent, { ev: "answer_end" }>): void {
   }
   if (e.error && e.kind !== "cancelled") {
     t.error[a.tier] = { kind: e.kind, raw: e.error };
+    t.painted[a.tier] = ""; // render the failure again
     schedule(t);
   }
   if (e.feedback) {

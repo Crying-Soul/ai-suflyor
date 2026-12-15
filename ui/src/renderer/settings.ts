@@ -1,6 +1,6 @@
 import type { BrandInfo, ConfigSnapshot, ModelInfo, PackId, SaveResult, ThemeId, UpdateState } from "../shared/protocol";
 import { dotted } from "../shared/dotted";
-import { appliesLive, THEMES } from "../shared/protocol";
+import { appliesWithoutRestart, THEMES } from "../shared/protocol";
 import type { HotkeyAction } from "../shared/protocol";
 import { accelerator, DEFAULT_HOTKEYS, duplicates } from "../shared/hotkeys";
 import { ICON_MAX_BYTES, NAME_MAX, nameProblem, PRESET_ICON } from "../shared/branding";
@@ -194,6 +194,12 @@ const SECTIONS: Section[] = [
     id: "debug",
     title: "Отладка",
     fields: [
+      {
+        key: "debug.captureVisible",
+        label: "Не скрывать окна с трансляции",
+        kind: "bool",
+        hint: "Режим отладки: окна попадут в демонстрацию экрана, записи и снимок «Экран + вопрос». По умолчанию окна скрыты от захвата.",
+      },
       { key: "debug.recordWav", label: "Записывать WAV обеих сторон", kind: "bool" },
       { key: "debug.recordDir", label: "Папка записей", kind: "text" },
       { key: "stt.verbose", label: "Подробный лог whisper", kind: "bool" },
@@ -799,7 +805,7 @@ form.addEventListener("submit", async (e) => {
   }
   // Claude settings apply in place; audio, recognition and paths restart the core, and in a call the
   // answer being written is cut off.
-  const restarts = Object.keys(patch).some((k) => !k.startsWith("hotkeys.") && !appliesLive(k));
+  const restarts = Object.keys(patch).some((k) => !appliesWithoutRestart(k));
   const call = restarts ? await api.calls.current().catch(() => null) : null;
   if (call?.dir && !(await askConfirm(`Идёт звонок «${call.title}». Сохранение перезапустит ядро на несколько секунд: подсказка, которая пишется сейчас, оборвётся. Сохранить?`, "Сохранить"))) return;
   saveBtn.disabled = true;

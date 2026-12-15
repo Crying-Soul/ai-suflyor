@@ -6,10 +6,11 @@ import { applyPlan, isTheme } from "../shared/protocol";
 import { DEFAULT_HOTKEYS } from "../shared/hotkeys";
 import * as update from "./update";
 import { createTray } from "./tray";
-import { startLogs } from "./log";
+import { flushLogs, startLogs } from "./log";
 import { CoreProcess } from "./core";
 import { apiKey, coreEnv, encryptStoredKey, llmKey, secretPatch } from "./api-key";
-import { configPath, coreArgs, loadHotkeys, newConfigPath, readRaw, rootDir, writeConfig } from "./config";
+import { captureVisible, configPath, coreArgs, loadHotkeys, newConfigPath, readRaw, rootDir, writeConfig } from "./config";
+import { resolveDataDir as resolveDataDirFor } from "./data-dir";
 import { migrateContext, registerCallsIpc } from "./calls-ipc";
 import { kindOf, markStarted } from "./calls";
 import { registerModelsIpc } from "./models-ipc";
@@ -17,7 +18,7 @@ import { checkProtection, registerPrivacyIpc } from "./privacy";
 import * as branding from "./branding";
 import * as readiness from "./readiness";
 import { forgetClaudeCodeCheck, readyItems, refreshReady, registerReadyIpc } from "./ready-ipc";
-import { createOverlay, openCalls, openReady, openSettings, openTranscript, sendUi, setTheme, toggleClickThrough, togglePreset, toggleWindows, wins, zoom } from "./windows";
+import { createOverlay, openCalls, openReady, openSettings, openTranscript, sendUi, setCaptureVisible, setOverlaysAllowed, setTheme, toggleClickThrough, togglePreset, toggleWindows, wins, zoom } from "./windows";
 
 const overlays = wins.overlays;
 /** Why the core is not running (core_down), cleared by its `ready`. */
@@ -148,11 +149,20 @@ async function loadConfig(): Promise<ConfigSnapshot> {
 
 function saveConfig(patch: Record<string, unknown>): SaveResult {
   const plan = applyPlan(Object.keys(patch), core.running());
+  const wasCaptureVisible = captureVisible();
   const res = writeConfig(secretPatch(patch));
   if (!res.ok) return res;
   registerHotkeys();
+  if ("debug.captureVisible" in patch) {
+    const visible = Boolean(patch["debug.captureVisible"]);
+    setCaptureVisible(visible);
+    // Startup skipped the affinity check in debug mode; turning it off restores the guarantee.
+    if (wasCaptureVisible && !visible) void checkProtection(runCore, emit);
+  }
   // Hotkeys live in main only: changing them must not restart the core and cut off an answer.
   if (plan === "hotkeys") return res;
+  // UI-only settings (debug capture visibility) apply in place without touching the core.
+  if (plan === "local") return { ...res, live: true };
   forgetClaudeCodeCheck();
   refreshReady();
   // Claude settings apply in place: audio and speech recognition go on, the open call stays.
@@ -165,11 +175,10 @@ function saveConfig(patch: Record<string, unknown>): SaveResult {
   return res;
 }
 
-/** The core's effective dataDir (it fills in the default), relative paths against the config's folder. */
-async function resolveDataDir(): Promise<void> {
-  const cfg = await loadConfig();
-  const dir = String(cfg.effective.dataDir ?? "") || path.join(app.getPath("documents"), "Suflyor");
-  dataDir = path.resolve(path.dirname(cfg.path), dir);
+/** The core's dataDir without spawning `print-config`: the same resolution as its Config::load. */
+function resolveDataDir(): void {
+  const resources = process.platform === "darwin" ? rootDir() : process.resourcesPath;
+  dataDir = resolveDataDirFor(readRaw(), configPath() ?? newConfigPath(), app.getPath("documents"), resources);
 }
 
 function registerUpdateIpc(): void {
@@ -196,6 +205,7 @@ app.on("web-contents-created", (_e, wc) => {
 // A crash must not pop Electron's dialog with the app's name and stack paths onto a shared screen: log and die quietly.
 const fatal = (kind: string) => (e: unknown) => {
   console.error(`[${kind}]`, e);
+  flushLogs();
   core.killNow(); // the spawned core would outlive us: a zombie holding the mic
   app.exit(1);
 };
@@ -204,9 +214,14 @@ process.on("unhandledRejection", fatal("rejection"));
 
 // With a custom name (Settings → Кастомизация) the original exe only starts the renamed copy,
 // and must not take the lock the copy is about to ask for.
-if (branding.handOver()) app.exit(0);
-// A second copy would add a second tray and core and fight over the hotkeys and config.json.
-else if (!app.requestSingleInstanceLock()) app.exit(0);
+if (branding.handOver()) {
+  flushLogs();
+  app.exit(0);
+} else if (!app.requestSingleInstanceLock()) {
+  // A second copy would add a second tray and core and fight over the hotkeys and config.json.
+  flushLogs();
+  app.exit(0);
+}
 app.on("second-instance", () => {
   if (process.platform === "darwin") {
     openSettings();
@@ -290,6 +305,17 @@ app.whenReady().then(async () => {
     createOverlay("transcript", replay);
     createOverlay("hints", replay);
   };
+  // The pages load while hidden, in parallel with the core start and the readiness check:
+  // no startup wait for GPU info or `claude --version` before the windows exist.
+  setCaptureVisible(captureVisible());
+  setOverlaysAllowed(false);
+  overlaysOn();
+  let overlaysReleased = false;
+  const releaseOverlays = () => {
+    if (overlaysReleased) return;
+    overlaysReleased = true;
+    setOverlaysAllowed(true);
+  };
   createTray({
     toggleWindows,
     openCalls,
@@ -305,7 +331,9 @@ app.whenReady().then(async () => {
     restartCore: () => core.restart(),
     quit: () => app.quit(),
   });
-  setTimeout(() => void checkProtection(runCore, emit), 3000);
+  setTimeout(() => {
+    if (!captureVisible()) void checkProtection(runCore, emit);
+  }, 3000);
   // The custom name could not be applied at this start and was rolled back: say why.
   if (branding.takeStartError()) openSettings("brand");
   registerHotkeys();
@@ -322,18 +350,21 @@ app.whenReady().then(async () => {
     if (quitting) return;
   }
   // The core reads the migrated profile, so it starts after the migration.
-  resolveDataDir()
-    .then(migrateContext)
-    .finally(() => core.start());
+  resolveDataDir();
+  try {
+    migrateContext();
+  } finally {
+    core.start();
+  }
   // A fresh install has no model and no Claude: «Проверка готовности» alone first, the overlays after it.
   void readyItems().then((items) => {
     const missing = items.filter((i) => !i.ok).map((i) => i.id);
     if (missing.length) console.log(`[ready] missing: ${missing.join(", ")}`);
-    if (!readiness.blocking(items)) return overlaysOn();
+    if (!readiness.blocking(items)) return releaseOverlays();
     openReady();
     // Not while quitting: new windows would cancel the quit (Выход, the restart into a renamed copy).
-    wins.ready?.once("closed", () => quitting || overlaysOn());
-  }, overlaysOn);
+    wins.ready?.once("closed", () => quitting || releaseOverlays());
+  }, releaseOverlays);
 });
 
 // Quitting with a call open does not wait for its summary: the core leaves the call marked, and
@@ -345,6 +376,7 @@ app.on("before-quit", () => {
 app.on("will-quit", () => {
   globalShortcut.unregisterAll();
   core.stop();
+  flushLogs();
 });
 
 app.on("window-all-closed", () => app.quit());

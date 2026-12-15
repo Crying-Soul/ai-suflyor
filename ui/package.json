@@ -44,6 +44,10 @@
       {
         "from": "../models/silero_vad.onnx",
         "to": "models/silero_vad.onnx"
+      },
+      {
+        "from": "../eot/smart-turn-v3.2-cpu.onnx",
+        "to": "eot/smart-turn-v3.2-cpu.onnx"
       }
     ],
     "win": {

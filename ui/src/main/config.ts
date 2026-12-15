@@ -38,6 +38,12 @@ export const configPath = (): string | null => file;
 /** The stored config as written (no defaults filled in). */
 export const readRaw = (): Record<string, unknown> => (file ? readJson(file) : {});
 
+/** Debug mode: app windows stay visible in screen capture and shares. */
+export function captureVisible(): boolean {
+  const debug = readRaw().debug;
+  return typeof debug === "object" && debug !== null && (debug as Record<string, unknown>).captureVisible === true;
+}
+
 /** The core's arguments: the config it should read. */
 export const coreArgs = () => (file ? ["--config", file] : []);
 

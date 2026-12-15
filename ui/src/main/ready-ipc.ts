@@ -2,6 +2,7 @@
 import { app, ipcMain, shell, systemPreferences } from "electron";
 import { execFile } from "node:child_process";
 import fs from "node:fs";
+import path from "node:path";
 import { promisify } from "node:util";
 import type { ReadyItem, SaveResult, Status } from "../shared/protocol";
 import { PROVIDERS } from "../shared/providers";
@@ -9,6 +10,7 @@ import { apiKey, coreEnv, llmKey } from "./api-key";
 import { readRaw } from "./config";
 import type { CoreProcess } from "./core";
 import { cuda } from "./cuda";
+import { readJson, writeAtomic } from "./json-file";
 import { vulkan } from "./vulkan";
 import { activeModel, cudaDir, getModel, vulkanDir } from "./models-ipc";
 import * as readiness from "./readiness";
@@ -25,52 +27,73 @@ interface ReadyDeps {
 
 let d!: ReadyDeps;
 
-/** `claude --version` through the configured command; null = not checked since the config changed. */
-let claudeCodeOk: boolean | null = null;
-async function checkClaudeCode(): Promise<boolean> {
-  if (claudeCodeOk !== null) return claudeCodeOk;
-  const cmd = ((readRaw().claudeCode as { command?: string[] } | undefined)?.command ?? ["claude"]).filter(Boolean);
-  claudeCodeOk = await promisify(execFile)(cmd[0] ?? "claude", [...cmd.slice(1), "--version"], { timeout: 10_000, windowsHide: true, env: coreEnv() }).then(
-    () => true,
-    () => false,
-  );
-  return claudeCodeOk;
+/** `claude --version` through the configured command; one check at a time until the config changes. */
+let claudeCodeCheck: Promise<boolean> | null = null;
+function checkClaudeCode(): Promise<boolean> {
+  if (!claudeCodeCheck) {
+    const cmd = ((readRaw().claudeCode as { command?: string[] } | undefined)?.command ?? ["claude"]).filter(Boolean);
+    claudeCodeCheck = promisify(execFile)(cmd[0] ?? "claude", [...cmd.slice(1), "--version"], { timeout: 10_000, windowsHide: true, env: coreEnv() }).then(
+      () => true,
+      () => false,
+    );
+  }
+  return claudeCodeCheck;
 }
 
 /** The config changed: Claude Code is checked again. */
 export function forgetClaudeCodeCheck(): void {
-  claudeCodeOk = null;
+  claudeCodeCheck = null;
 }
 
-const hasGpuVendor = (vendorId: number): Promise<boolean> =>
-  process.platform !== "win32" ? Promise.resolve(false) : app
+/** GPU vendors from the last launch: Electron's GPU info query costs a round trip to the GPU process. */
+function gpuVendors(): Promise<{ nvidia: boolean; amd: boolean }> {
+  if (process.platform !== "win32") return Promise.resolve({ nvidia: false, amd: false });
+  const file = path.join(app.getPath("userData"), "gpu.json");
+  const cached = readJson(file);
+  if (cached && typeof cached === "object" && !Array.isArray(cached) && typeof cached.nvidia === "boolean" && typeof cached.amd === "boolean") {
+    return Promise.resolve({ nvidia: cached.nvidia, amd: cached.amd });
+  }
+  return app
     .whenReady()
     .then(() => app.getGPUInfo("basic"))
-    .then((i) => ((i as { gpuDevice?: { vendorId: number }[] }).gpuDevice ?? []).some((g) => g.vendorId === vendorId))
-    .catch(() => false);
+    .then((info) => {
+      const devices = (info as { gpuDevice?: { vendorId: number }[] }).gpuDevice ?? [];
+      const vendors = { nvidia: devices.some((g) => g.vendorId === 0x10de), amd: devices.some((g) => g.vendorId === 0x1002) };
+      if (devices.length > 0) {
+        try {
+          writeAtomic(file, JSON.stringify(vendors));
+        } catch {
+          // a read-only userData only costs the next start the same query
+        }
+      }
+      return vendors;
+    })
+    .catch(() => ({ nvidia: false, amd: false }));
+}
 
-const nvidia = hasGpuVendor(0x10de);
-const amd = hasGpuVendor(0x1002);
+let gpu: Promise<{ nvidia: boolean; amd: boolean }> | null = null;
 
 export async function readyItems(): Promise<ReadyItem[]> {
   const raw = readRaw();
   const llm = (raw.llm ?? {}) as { backend?: string; provider?: string };
   const backend = llm.backend === "claude-code" || llm.backend === "openai" ? llm.backend : "api";
   const local = PROVIDERS.some((p) => p.id === llm.provider && p.local);
-  const hasNvidia = await nvidia;
+  if (!gpu) gpu = gpuVendors();
+  const g = await gpu;
+  const claudeCodeOk = backend === "claude-code" && (await checkClaudeCode());
   return readiness.check({
     coreError: d.coreError(),
     modelExists: fs.existsSync(activeModel()),
     backend,
     apiKey: Boolean(apiKey() || process.env.ANTHROPIC_API_KEY),
     llmReady: local || Boolean(llmKey() || process.env.SUFLYOR_LLM_API_KEY),
-    claudeCodeOk: backend === "claude-code" && (await checkClaudeCode()),
-    nvidia: hasNvidia,
-    amd: await amd,
+    claudeCodeOk,
+    nvidia: g.nvidia,
+    amd: g.amd,
     metal: process.platform === "darwin",
     microphoneAccess: process.platform === "darwin" ? systemPreferences.getMediaAccessStatus("microphone") : undefined,
-    cudaInstalled: hasNvidia && cuda.status(cudaDir()).state === "installed",
-    vulkanInstalled: (await amd) && vulkan.status(vulkanDir()).state === "installed",
+    cudaInstalled: g.nvidia && cuda.status(cudaDir()).state === "installed",
+    vulkanInstalled: g.amd && vulkan.status(vulkanDir()).state === "installed",
     status: d.lastStatus(),
   });
 }
