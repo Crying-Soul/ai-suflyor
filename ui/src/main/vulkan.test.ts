@@ -4,13 +4,15 @@ import os from "node:os";
 import path from "node:path";
 import { test } from "node:test";
 import * as models from "./models.ts";
-import { ZIP_SHA256, ZIP_URL, vulkan } from "./vulkan.ts";
+import { TAG, ZIP_SHA256, ZIP_URL, vulkan } from "./vulkan.ts";
 
 /** The DLL loads into the core: the archive it comes from must be the pinned CI build, not a placeholder. */
 test("the vulkan pack pins the CI-built archive", () => {
   assert.match(ZIP_SHA256, /^[0-9a-f]{64}$/);
   assert.notEqual(ZIP_SHA256, "0".repeat(64), "pin the hash from the CI build output before release");
-  assert.match(ZIP_URL, /whisper-vulkan-b5907-x64\.zip$/);
+  assert.match(ZIP_URL, new RegExp(`whisper-vulkan-${TAG}-x64\\.zip$`));
+  const version = fs.readFileSync(new URL("../../../core/crates/stt/native/include/VERSION", import.meta.url), "utf8").trim();
+  assert.equal(TAG, version, "the pack was built from another whisper.cpp tag: a mismatched ggml-vulkan.dll would not load into whisper.dll");
 });
 
 /** A swapped or truncated archive must not install DLLs the core will load. */

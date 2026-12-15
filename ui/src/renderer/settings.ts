@@ -129,6 +129,7 @@ const SECTIONS: Section[] = [
       { key: "language", label: "Язык речи", kind: "select", options: [["auto", "Определять"], ["ru", "Русский"], ["en", "Английский"]] },
       { key: "stt.cudaDir", label: "Видеокарта (NVIDIA)", kind: "pack", pack: "cuda" },
       { key: "stt.vulkanDir", label: "Видеокарта (AMD/Intel)", kind: "pack", pack: "vulkan" },
+      { key: "stt.useGpu", label: "Использовать GPU", kind: "bool" },
       { key: "stt.partialMs", label: "Живой текст каждые, мс", kind: "number", min: 0, max: 3000, step: 100, hint: "Показывает текст прямо во время речи. 0 выключает и освобождает GPU для финальных фраз." },
       { key: "stt.flashAttn", label: "Flash attention", kind: "bool" },
       { key: "stt.gpuDevice", label: "Номер GPU", kind: "number", min: 0, max: 7, step: 1 },

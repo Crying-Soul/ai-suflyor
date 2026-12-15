@@ -9,8 +9,10 @@ import { promisify } from "node:util";
 import { sha256 } from "./models.ts"; // .ts: node --test runs this file unbundled
 import { fetchFile, pack } from "./pack.ts";
 
-const RELEASE = "https://github.com/Crying-Soul/ai-suflyor/releases/download/whisper-vulkan-b5907";
-export const ZIP_URL = `${RELEASE}/whisper-vulkan-b5907-x64.zip`;
+/** The whisper.cpp tag the backend was built from: must match core/crates/stt/native/include/VERSION. */
+export const TAG = "b5907";
+const RELEASE = `https://github.com/Crying-Soul/ai-suflyor/releases/download/whisper-vulkan-${TAG}`;
+export const ZIP_URL = `${RELEASE}/whisper-vulkan-${TAG}-x64.zip`;
 /** Pinned by hand from the CI build output: these DLLs load into the core, so a swapped archive must not install. */
 export const ZIP_SHA256 = "9736ce7d82c6affccd6a1657c013a6316ca20c61d0b079f803758dced32c4e96";
 const ZIP = "whisper-vulkan.zip";
