@@ -40,7 +40,7 @@ Those are closed source, transcribe in the vendor's cloud, choose the model for 
 
 - Windows 10 2004+ or Windows 11, x64.
 - macOS 14.2+ on Apple Silicon, arm64. System audio and microphone capture use CoreAudio taps, and speech recognition uses Metal.
-- A GPU is optional. With NVIDIA (CUDA), text appears in 0.2–0.4 s; with AMD or Intel (Vulkan), about 0.5 s (measured on an RTX 2060 SUPER, large-v3-turbo). Without one, a smaller model runs on the CPU.
+- A GPU is optional. With NVIDIA (CUDA), text appears in 0.2–0.4 s; with AMD or Intel (Vulkan), about 0.5 s on the same card (measured on an RTX 2060 SUPER, large-v3-turbo). Without one, a smaller model runs on the CPU.
 - Disk: installer ~125 MB, speech model 0.5–1.6 GB. GPU acceleration (CUDA or Vulkan) is downloaded separately.
 - A language model: a provider API key, a Claude subscription via Claude Code, or a local model in Ollama / LM Studio.
 
@@ -90,7 +90,7 @@ You can use a local model for the first call. Connect Claude or GPT separately i
 
 **Claude is unavailable in my country. What do I pick?** YandexGPT, DeepSeek, Qwen, OpenRouter, or a local model: Settings → Answers → «Подключение» → «Другой провайдер», then the provider, the key and the model.
 
-**Does it work without an NVIDIA GPU?** Yes. NVIDIA is accelerated through CUDA, AMD and Intel through Vulkan: download the pack in Settings → Recognition («Видеокарта (NVIDIA)» or «Видеокарта (AMD/Intel)»), or let the readiness check offer it. With no GPU at all, recognition runs on the CPU with a model that keeps up with speech. Any of these modes can be turned off with the «Использовать GPU» switch in the same settings. A local language model without a GPU answers slowly, so use a cloud provider in that case.
+**Does it work without an NVIDIA GPU?** Yes. NVIDIA is accelerated through CUDA, AMD and Intel through Vulkan: download the pack in Settings → Recognition («Видеокарта (NVIDIA)» or «Видеокарта (AMD/Intel)»); on AMD, the readiness check offers it. With no GPU at all, recognition runs on the CPU with a model that keeps up with speech. The «Использовать GPU» switch in the same settings turns both accelerations off. A local language model without a GPU answers slowly, so use a cloud provider in that case.
 
 **Where does my data go?** Audio, transcripts, notes and summaries stay on your PC (`Documents\Suflyor` by default). Only the question with the call context and, on a hotkey, a window snapshot go to the model. With Ollama or LM Studio nothing leaves your computer. API keys are encrypted using OS storage: DPAPI on Windows and Keychain on macOS.
 
