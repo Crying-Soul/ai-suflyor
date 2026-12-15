@@ -9,7 +9,8 @@ import { apiKey, coreEnv, llmKey } from "./api-key";
 import { readRaw } from "./config";
 import type { CoreProcess } from "./core";
 import { cuda } from "./cuda";
-import { activeModel, cudaDir, getModel } from "./models-ipc";
+import { vulkan } from "./vulkan";
+import { activeModel, cudaDir, getModel, vulkanDir } from "./models-ipc";
 import * as readiness from "./readiness";
 import { openReady, wins } from "./windows";
 
@@ -41,11 +42,15 @@ export function forgetClaudeCodeCheck(): void {
   claudeCodeOk = null;
 }
 
-const nvidia: Promise<boolean> = process.platform !== "win32" ? Promise.resolve(false) : app
-  .whenReady()
-  .then(() => app.getGPUInfo("basic"))
-  .then((i) => ((i as { gpuDevice?: { vendorId: number }[] }).gpuDevice ?? []).some((g) => g.vendorId === 0x10de))
-  .catch(() => false);
+const hasGpuVendor = (vendorId: number): Promise<boolean> =>
+  process.platform !== "win32" ? Promise.resolve(false) : app
+    .whenReady()
+    .then(() => app.getGPUInfo("basic"))
+    .then((i) => ((i as { gpuDevice?: { vendorId: number }[] }).gpuDevice ?? []).some((g) => g.vendorId === vendorId))
+    .catch(() => false);
+
+const nvidia = hasGpuVendor(0x10de);
+const amd = hasGpuVendor(0x1002);
 
 export async function readyItems(): Promise<ReadyItem[]> {
   const raw = readRaw();
@@ -61,9 +66,11 @@ export async function readyItems(): Promise<ReadyItem[]> {
     llmReady: local || Boolean(llmKey() || process.env.SUFLYOR_LLM_API_KEY),
     claudeCodeOk: backend === "claude-code" && (await checkClaudeCode()),
     nvidia: hasNvidia,
+    amd: await amd,
     metal: process.platform === "darwin",
     microphoneAccess: process.platform === "darwin" ? systemPreferences.getMediaAccessStatus("microphone") : undefined,
     cudaInstalled: hasNvidia && cuda.status(cudaDir()).state === "installed",
+    vulkanInstalled: (await amd) && vulkan.status(vulkanDir()).state === "installed",
     status: d.lastStatus(),
   });
 }

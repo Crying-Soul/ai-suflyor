@@ -10,7 +10,9 @@ const base: Facts = {
   llmReady: false,
   claudeCodeOk: false,
   nvidia: false,
+  amd: false,
   cudaInstalled: false,
+  vulkanInstalled: false,
   status: null,
 };
 

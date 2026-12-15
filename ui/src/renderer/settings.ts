@@ -127,8 +127,8 @@ const SECTIONS: Section[] = [
     fields: [
       { key: "stt.model", label: "Модель Whisper", kind: "models", hint: "Выбор сразу перезапускает ядро, модель грузится несколько секунд. Загрузку можно прервать и продолжить." },
       { key: "language", label: "Язык речи", kind: "select", options: [["auto", "Определять"], ["ru", "Русский"], ["en", "Английский"]] },
-      { key: "stt.cudaDir", label: "Видеокарта", kind: "pack", pack: "cuda" },
-      { key: "stt.useGpu", label: "Использовать GPU", kind: "bool" },
+      { key: "stt.cudaDir", label: "Видеокарта (NVIDIA)", kind: "pack", pack: "cuda" },
+      { key: "stt.vulkanDir", label: "Видеокарта (AMD/Intel)", kind: "pack", pack: "vulkan" },
       { key: "stt.partialMs", label: "Живой текст каждые, мс", kind: "number", min: 0, max: 3000, step: 100, hint: "Показывает текст прямо во время речи. 0 выключает и освобождает GPU для финальных фраз." },
       { key: "stt.flashAttn", label: "Flash attention", kind: "bool" },
       { key: "stt.gpuDevice", label: "Номер GPU", kind: "number", min: 0, max: 7, step: 1 },
@@ -680,7 +680,7 @@ function render(mics: string[]): void {
     fs.dataset.section = sec.id;
     if (sec.note) fs.append(el("p", { className: "note", textContent: sec.note }));
     for (const f of sec.fields) {
-      if (api.isMac && (f.key === "stt.cudaDir" || f.key === "stt.gpuDevice")) continue;
+      if (api.isMac && (f.key === "stt.cudaDir" || f.key === "stt.vulkanDir" || f.key === "stt.gpuDevice")) continue;
       const id = `f-${f.key.replace(/\./g, "-")}`;
       // The connection type is derived from backend+provider in syncLlm, never saved itself.
       const value = f.kind === "llmtype" ? "key" : dotted(snapshot.effective, f.key) ?? dotted(snapshot.raw, f.key);
