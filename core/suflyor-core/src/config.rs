@@ -95,6 +95,9 @@ pub struct SttConfig {
     /// The CUDA backend downloaded in Settings (ggml-cuda.dll, cudart, cublas). Unused when
     /// whisper.dll has ggml-cuda.dll next to it.
     pub cuda_dir: String,
+    /// The Vulkan backend downloaded in Settings (ggml-vulkan.dll, AMD/Intel GPUs). Unused when
+    /// whisper.dll has ggml-vulkan.dll next to it.
+    pub vulkan_dir: String,
     pub use_gpu: bool,
     pub gpu_device: i32,
     pub flash_attn: bool,
@@ -117,6 +120,7 @@ impl Default for SttConfig {
             dll: default_whisper_library(),
             model: "whisper/ggml-large-v3-turbo.bin".into(),
             cuda_dir: "cuda".into(),
+            vulkan_dir: "vulkan".into(),
             use_gpu: true,
             gpu_device: 0,
             flash_attn: true,

@@ -165,7 +165,7 @@ export interface ModelInfo {
 
 /** One line of «Готовность»: something the app needs, whether it is there, and what fixes it. */
 export interface ReadyItem {
-  id: "core" | "whisper" | "cuda" | "claude" | "audio" | "microphone";
+  id: "core" | "whisper" | "cuda" | "vulkan" | "claude" | "audio" | "microphone";
   /** required: nothing works without it; recommended: works, but worse; optional: one feature. */
   level: "required" | "recommended" | "optional";
   ok: boolean;
@@ -214,8 +214,8 @@ interface UpdateApi {
   onChange(cb: (s: UpdateState) => void): void;
 }
 
-/** Optional downloads: the translation model and the CUDA backend. Changes arrive through `ModelsApi.onChange`. */
-export type PackId = "cuda";
+/** Optional downloads: the CUDA and Vulkan backends for whisper. Changes arrive through `ModelsApi.onChange`. */
+export type PackId = "cuda" | "vulkan";
 interface PacksApi {
   status(id: PackId): Promise<ModelInfo>;
   download(id: PackId): Promise<void>;

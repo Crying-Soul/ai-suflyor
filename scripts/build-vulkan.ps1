@@ -29,8 +29,12 @@ if ($LASTEXITCODE -ne 0) { throw "clone of whisper.cpp@$tag failed" }
 $build = Join-Path $src "build-vulkan"
 # GGML_BACKEND_DL matches the release build, whose whisper.dll discovers ggml-*.dll
 # at runtime; GGML_NATIVE=OFF keeps the backend free of a specific CPU's instruction set.
+# SPIRV_PREFIX: where the SPIRV-Headers CMake config was installed (the CI sets it;
+# the Windows Vulkan SDK does not carry the package itself).
+$extra = @()
+if ($env:SPIRV_PREFIX) { $extra += "-DCMAKE_PREFIX_PATH=$env:SPIRV_PREFIX" }
 cmake -S $src -B $build -A x64 -DGGML_VULKAN=ON -DGGML_BACKEND_DL=ON -DGGML_NATIVE=OFF `
-  -DWHISPER_BUILD_TESTS=OFF -DWHISPER_BUILD_EXAMPLES=OFF -DWHISPER_BUILD_SERVER=OFF -DBUILD_SHARED_LIBS=ON
+  -DWHISPER_BUILD_TESTS=OFF -DWHISPER_BUILD_EXAMPLES=OFF -DWHISPER_BUILD_SERVER=OFF -DBUILD_SHARED_LIBS=ON @extra
 if ($LASTEXITCODE -ne 0) { throw "cmake configure failed" }
 cmake --build $build --config Release --target ggml-vulkan
 if ($LASTEXITCODE -ne 0) { throw "cmake build failed" }

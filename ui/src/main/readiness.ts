@@ -11,9 +11,12 @@ export interface Facts {
   llmReady: boolean;
   claudeCodeOk: boolean;
   nvidia: boolean;
+  /** Windows: an AMD GPU is there, the Vulkan pack can speed whisper up. */
+  amd: boolean;
   metal?: boolean;
   microphoneAccess?: string;
   cudaInstalled: boolean;
+  vulkanInstalled: boolean;
   status: Status | null;
 }
 
@@ -40,6 +43,15 @@ export function check(f: Facts): ReadyItem[] {
       level: "recommended",
       ok: f.cudaInstalled,
       title: "Ускорение на видеокарте NVIDIA",
+      why: "Текст появляется в несколько раз быстрее. Без него Whisper работает на процессоре.",
+    });
+  }
+  if (f.amd) {
+    items.push({
+      id: "vulkan",
+      level: "recommended",
+      ok: f.vulkanInstalled,
+      title: "Ускорение на видеокарте AMD",
       why: "Текст появляется в несколько раз быстрее. Без него Whisper работает на процессоре.",
     });
   }

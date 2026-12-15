@@ -6,6 +6,7 @@ import type { SaveResult } from "../shared/protocol";
 import { configPath, isPackaged, configRel, newConfigPath, readRaw, rootDir } from "./config";
 import type { CoreProcess } from "./core";
 import { cuda } from "./cuda";
+import { vulkan } from "./vulkan";
 import * as models from "./models";
 import { wins } from "./windows";
 
@@ -36,8 +37,16 @@ export function cudaDir(): string {
   return fs.existsSync(path.join(beside, "ggml-cuda.dll")) ? beside : configRel(stt.cudaDir || "cuda");
 }
 
+/** The Vulkan backend: next to whisper.dll in dev (build-vulkan.ps1 copy), else stt.vulkanDir. */
+export function vulkanDir(): string {
+  const stt = (readRaw().stt ?? {}) as { dll?: string; vulkanDir?: string };
+  const beside = path.dirname(configRel(stt.dll || "whisper/whisper.dll"));
+  return fs.existsSync(path.join(beside, "ggml-vulkan.dll")) ? beside : configRel(stt.vulkanDir || "vulkan");
+}
+
 const PACKS = {
   cuda: { pack: cuda, dir: cudaDir },
+  vulkan: { pack: vulkan, dir: vulkanDir },
 };
 type PackId = keyof typeof PACKS;
 
@@ -59,8 +68,8 @@ function registerCudaIpc(changed: () => void): void {
   // Not awaited, like the whisper download: progress arrives as models:changed.
   ipcMain.handle("pack:download", (_e, id: PackId) => {
     const { pack, dir } = PACKS[id];
-    // The core picks the CUDA backend up when it starts.
-    void pack.download(dir(), changed).then(() => id === "cuda" && pack.status(dir()).state === "installed" && d.core.restart());
+    // The core picks the new backend up when it starts.
+    void pack.download(dir(), changed).then(() => (id === "cuda" || id === "vulkan") && pack.status(dir()).state === "installed" && d.core.restart());
   });
   ipcMain.on("pack:cancel", (_e, id: PackId) => PACKS[id].pack.cancel());
 }

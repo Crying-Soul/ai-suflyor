@@ -16,18 +16,26 @@ jobs:
   build:
     runs-on: windows-latest
     env:
-      SDK_VER: 1.4.309.0
+      SDK_VER: 1.4.357.0
     steps:
       - uses: actions/checkout@v7
       - name: Install Vulkan SDK
         run: |
-          curl.exe -L --retry 5 -o "$env:RUNNER_TEMP\vk_sdk.exe" "https://sdk.lunarg.com/sdk/download/$env:SDK_VER/windows/VulkanSDK-$env:SDK_VER-Installer.exe"
+          curl.exe -L --retry 5 -o "$env:RUNNER_TEMP\vk_sdk.exe" "https://sdk.lunarg.com/sdk/download/$env:SDK_VER/windows/vulkansdk-windows-X64-$env:SDK_VER.exe"
           & "$env:RUNNER_TEMP\vk_sdk.exe" --accept-licenses --default-answer --confirm-command install
           # The installer's PATH change does not reach the running job: export it for the next steps.
           $bin = "C:\VulkanSDK\$env:SDK_VER\Bin"
           if (-not (Test-Path "$bin\glslc.exe")) { throw "SDK install did not produce $bin\glslc.exe" }
           "VULKAN_SDK=C:\VulkanSDK\$env:SDK_VER" >> $env:GITHUB_ENV
           "$bin" >> $env:GITHUB_PATH
+      # The Windows SDK does not ship the SPIRV-Headers CMake config ggml-vulkan requires
+      # (find_package SPIRV-Headers CONFIG): install the headers into a local prefix.
+      - name: Install SPIRV-Headers
+        run: |
+          git clone --depth 1 https://github.com/KhronosGroup/SPIRV-Headers "$env:RUNNER_TEMP\SPIRV-Headers"
+          cmake -S "$env:RUNNER_TEMP\SPIRV-Headers" -B "$env:RUNNER_TEMP\spirv-build"
+          cmake --install "$env:RUNNER_TEMP\spirv-build" --prefix "$env:RUNNER_TEMP\spirv-install"
+          "SPIRV_PREFIX=$env:RUNNER_TEMP\spirv-install" >> $env:GITHUB_ENV
       - name: Build ggml-vulkan.dll
         run: ./scripts/build-vulkan.ps1 -WhisperTag ${{ inputs.whisper_tag }}
       - uses: actions/upload-artifact@v4

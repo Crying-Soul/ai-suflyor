@@ -39,6 +39,8 @@
     "model": "whisper/ggml-large-v3-turbo.bin",
     "useGpu": true,
     "gpuDevice": 0,
+    "cudaDir": "cuda",
+    "vulkanDir": "vulkan",
     "flashAttn": true,
     "threads": 4,
     "beamSize": 1,

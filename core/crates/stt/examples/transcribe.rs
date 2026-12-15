@@ -18,7 +18,7 @@ fn main() -> anyhow::Result<()> {
     let w = stt::Whisper::load(
         dll.as_ref(),
         model.as_ref(),
-        &stt::ModelOptions { cuda_dll: None, use_gpu: true, gpu_device: 0, flash_attn: true, verbose: false },
+        &stt::ModelOptions { cuda_dll: None, vulkan_dll: None, use_gpu: true, gpu_device: 0, flash_attn: true, verbose: false },
     )?;
     let mut st = w.new_state()?;
     eprintln!("load: {:?}", t.elapsed());
