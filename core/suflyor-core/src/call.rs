@@ -200,22 +200,32 @@ pub fn metric_report(dirs: &[PathBuf]) -> Vec<(String, usize, f64, f64)> {
         .collect()
 }
 
-/// Saves the turn's screenshot in the open call; returns its file name. The write is queued so
-/// asking about the screen does not wait for the disk.
-pub fn save_shot(shared: &Shared, turn: u64, image: &[u8]) -> Option<String> {
-    let dir = shared.call.lock().unwrap().as_ref()?.join("shots");
+/// Saves the turn's screenshot in the call it was asked in; returns its file name.
+pub fn save_shot(call: Option<&Path>, turn: u64, image: &[u8]) -> Option<String> {
+    let dir = call?.join("shots");
     let name = format!("{}-{turn}.{}", crate::now_ms(), crate::screen::EXTENSION);
     enqueue(dir.join(&name), image.to_vec(), true);
     Some(name)
 }
 
-pub fn save_answer(shared: &Shared, mut rec: AnswerRecord) {
-    let dir = shared.call.lock().unwrap().clone();
-    if let Some(dir) = dir {
-        rec.id = format!("{}-{}-{}", crate::now_ms(), rec.turn, rec.tier.as_str());
-        shared.answer_ids.lock().unwrap().entry(rec.turn).or_default().push(rec.id.clone());
-        append(&dir.join(ANSWERS), &rec);
+/// Saves an answer only while `call` is still the open call: an answer finishing after a call
+/// switch or close must not land in the next call's file.
+pub fn save_answer_to(shared: &Shared, call: Option<&Path>, mut rec: AnswerRecord) -> bool {
+    let Some(dir) = call else { return false };
+    if shared.call.lock().unwrap().as_deref() != Some(dir) {
+        info!("answer {} dropped: call changed", rec.turn);
+        return false;
     }
+    rec.id = format!("{}-{}-{}", crate::now_ms(), rec.turn, rec.tier.as_str());
+    shared.answer_ids.lock().unwrap().entry(rec.turn).or_default().push(rec.id.clone());
+    append(&dir.join(ANSWERS), &rec);
+    true
+}
+
+#[cfg(test)]
+pub fn save_answer(shared: &Shared, rec: AnswerRecord) {
+    let dir = shared.call.lock().unwrap().clone();
+    save_answer_to(shared, dir.as_deref(), rec);
 }
 
 /// The saved answers of a call with their ratings applied; records without an id get their row's.
@@ -398,6 +408,7 @@ pub fn open(cfg: &Config, shared: &Arc<Shared>, dir: &Path) -> Result<()> {
     shared.answer_ids.lock().unwrap().clear();
     shared.transcript.lock().unwrap().clone_from(&segs);
     Answerer::forget_notes(shared);
+    shared.answerer().reset_auto();
     // The `call` event goes first: the UI clears its windows when the call changes.
     apply(cfg, shared, Some(dir));
     info!("call opened: {} ({} segments, {} answers)", dir.display(), segs.len(), answers.len());
@@ -452,6 +463,10 @@ pub fn reload(cfg: &Config, shared: &Arc<Shared>) {
 pub fn close(cfg: &Config, shared: &Arc<Shared>) {
     let Some(dir) = shared.call.lock().unwrap().take() else { return };
     shared.answer_ids.lock().unwrap().clear();
+    // The finished call's transcript must not be adopted by the next call opened without a UI clear.
+    shared.transcript.lock().unwrap().clear();
+    Answerer::forget_notes(shared);
+    shared.answerer().reset_auto();
     apply(cfg, shared, None);
     summarize(cfg, shared, dir);
 }
@@ -724,6 +739,7 @@ mod tests {
         assert!(seen.iter().any(|e| matches!(e, Event::Call { dir: None, .. })), "back to the profile context");
         assert!(!ok && error.contains("пуст"), "{error}");
         assert!(shared.call.lock().unwrap().is_none());
+        assert!(shared.transcript.lock().unwrap().is_empty(), "closing clears the transcript so a new call cannot adopt it");
         shared.answerer().stop();
     }
 }

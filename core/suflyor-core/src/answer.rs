@@ -2,6 +2,7 @@
 //! turns a transcript snapshot into a user turn and streams the reply to the UI.
 //! A newer request cancels the one in progress.
 
+use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::time::{Duration, Instant};
@@ -31,6 +32,8 @@ struct Req {
     shot: Option<Arc<Shot>>,
     /// File name of the shot saved in the open call.
     shot_file: Option<String>,
+    /// The call open when the question was asked: a late answer must not save into another call.
+    call: Option<PathBuf>,
 }
 
 enum Msg {
@@ -63,6 +66,8 @@ enum Auto {
     Resumed,
     /// The answerer is replaced.
     Stop,
+    /// A call was opened, closed or cleared: forget the last answered question and early turn.
+    Reset,
 }
 
 #[derive(Clone)]
@@ -123,6 +128,9 @@ fn compact_cut(segs: &[FinalSegment]) -> Option<usize> {
 
 /// After a "them" final, wait this long for more speech before deciding the turn is over.
 const AUTO_SETTLE_MS: u64 = 250;
+/// A question cut off at a pause waits this long for the rest before it is answered as is:
+/// without this, a question the other side never finishes is dropped for good.
+const INCOMPLETE_RETRY_MS: u64 = 3500;
 
 impl Answerer {
     /// `context`: the assembled context block (`context::assemble`) for the system prompt.
@@ -180,6 +188,11 @@ impl Answerer {
     /// Called when the other side's speech resumes after a pause.
     pub fn on_them_resumed(&self) {
         let _ = self.auto.send(Auto::Resumed);
+    }
+
+    /// A new or closed call: the same question in the next call must be answered again.
+    pub fn reset_auto(&self) {
+        let _ = self.auto.send(Auto::Reset);
     }
 
     /// Starts both tiers. `question`: (text, start of its transcript run); None = the latest "them" run.
@@ -246,6 +259,7 @@ impl Answerer {
         let ctx = Arc::new(corpus.retrieve_with(&query, (wide != query).then_some(&wide), rag::TOP_K));
         drop(corpus);
         let model = shared.status.lock().unwrap().model.clone();
+        let call = shared.call.lock().unwrap().clone();
         let turn = self.next_id();
         let shot = shot.map(Arc::new);
         let mut shot_file = None;
@@ -253,7 +267,7 @@ impl Answerer {
             use base64::Engine as _;
             let thumb = format!("data:image/jpeg;base64,{}", base64::engine::general_purpose::STANDARD.encode(&sh.thumb));
             let _ = shared.events.send(Event::Screenshot { turn, width: sh.width, height: sh.height, thumb });
-            shot_file = crate::call::save_shot(shared, turn, &sh.image);
+            shot_file = crate::call::save_shot(call.as_deref(), turn, &sh.image);
         }
         let req = |model: String| Req {
             at: Instant::now(),
@@ -267,6 +281,7 @@ impl Answerer {
             segs: segs.clone(),
             shot: shot.clone(),
             shot_file: shot_file.clone(),
+            call: call.clone(),
         };
         if let Some((tx, quick_model)) = &self.quick {
             let _ = tx.send(Msg::Ask(req(quick_model.clone())));
@@ -296,6 +311,7 @@ impl Answerer {
 
     pub fn clear(&self) {
         self.send_all(|| Msg::Clear);
+        self.reset_auto();
     }
 
     /// Both tiers restart on a system prompt with their context; the next ask resends the transcript.
@@ -442,6 +458,8 @@ struct AutoState {
     last_asked: String,
     /// (turn, its question) of an early answer not yet confirmed by the final.
     early: Option<(u64, String)>,
+    /// A question cut off at a pause: answered once the silence holds (`INCOMPLETE_RETRY_MS`).
+    pending_incomplete: Option<(String, Option<u64>)>,
 }
 
 impl AutoState {
@@ -461,7 +479,7 @@ impl AutoState {
         let mut segs = shared.transcript.lock().unwrap().clone();
         segs.push(seg);
         let (question, q_t) = llm::question(&segs);
-        if question == self.last_asked || !textproc::is_question(&question) || textproc::looks_incomplete(&question) {
+        if question == self.last_asked || !textproc::worth_answering(&question) || textproc::looks_incomplete(&question) {
             return;
         }
         self.retract_early(a, "a newer early question");
@@ -469,6 +487,7 @@ impl AutoState {
         self.last_asked.clone_from(&question);
         let turn = a.ask_on(shared, Trigger::Early, Some((question.clone(), q_t)), None, &Arc::new(segs));
         self.early = Some((turn, question));
+        self.pending_incomplete = None;
     }
 
     /// After a final: keep a matching early answer, or ask once their turn is over.
@@ -478,18 +497,35 @@ impl AutoState {
             if *q == question {
                 info!("auto: early answer {turn} confirmed by the final");
                 self.early = None;
+                self.pending_incomplete = None;
                 return;
             }
             self.retract_early(a, "the final differs");
         }
-        if shared.them_speaking.load(Ordering::Relaxed)
-            || question == self.last_asked
-            || !textproc::is_question(&question)
-            || textproc::looks_incomplete(&question)
-        {
+        // A non-question final must not drop the question still pending from a cut-off one.
+        if shared.them_speaking.load(Ordering::Relaxed) || question == self.last_asked || !textproc::worth_answering(&question) {
             return;
         }
+        if textproc::looks_incomplete(&question) {
+            info!("auto: question cut off, waiting for the rest: {question}");
+            self.pending_incomplete = Some((question, q_t));
+            return;
+        }
+        self.pending_incomplete = None;
         info!("auto: question detected: {question}");
+        self.last_asked.clone_from(&question);
+        a.ask(shared, Trigger::Auto, Some((question, q_t)), None);
+    }
+
+    /// The question pended as incomplete: answered once they stay quiet long enough.
+    /// Guards run before `take`: a retry that must wait keeps the question for the next silence.
+    fn answer_incomplete(&mut self, a: &Answerer, shared: &Arc<Shared>) {
+        let Some((question, _)) = &self.pending_incomplete else { return };
+        if !shared.status.lock().unwrap().auto || shared.them_speaking.load(Ordering::Relaxed) || *question == self.last_asked {
+            return;
+        }
+        let (question, q_t) = self.pending_incomplete.take().unwrap();
+        info!("auto: answering the cut-off question after the silence: {question}");
         self.last_asked.clone_from(&question);
         a.ask(shared, Trigger::Auto, Some((question, q_t)), None);
     }
@@ -517,24 +553,49 @@ async fn auto_detect(a: Answerer, shared: Arc<Shared>, mut rx: mpsc::UnboundedRe
             }
             Auto::Early { .. } => {}
             Auto::Final => return Some(auto),
+            Auto::Reset => {
+                st.retract_early(&a, "call changed");
+                *st = AutoState::default();
+            }
             Auto::Stop => return None,
         }
         Some(false)
     };
-    while let Some(ev) = rx.recv().await {
+    let mut retrying = false;
+    loop {
+        let ev = if retrying {
+            // A question cut off at a pause gets one late chance: if they stay quiet, answer what was heard.
+            let retry = tokio::time::sleep(Duration::from_millis(INCOMPLETE_RETRY_MS));
+            tokio::pin!(retry);
+            tokio::select! {
+                ev = rx.recv() => ev,
+                _ = &mut retry => {
+                    retrying = false;
+                    st.answer_incomplete(&a, &shared);
+                    continue;
+                }
+            }
+        } else {
+            rx.recv().await
+        };
+        let Some(ev) = ev else { return };
         match handle(&mut st, ev) {
             None => return,
             Some(false) => continue,
             Some(true) => {}
         }
         // A final: wait for more speech, then decide on everything heard so far.
-        tokio::time::sleep(Duration::from_millis(AUTO_SETTLE_MS)).await;
+        tokio::time::sleep(Duration::from_millis(AUTO_SETTLE_MS + 30)).await;
         while let Ok(ev) = rx.try_recv() {
             if handle(&mut st, ev).is_none() {
                 return;
             }
         }
+        if !shared.status.lock().unwrap().auto {
+            continue;
+        }
         st.on_final(&a, &shared);
+        retrying = st.pending_incomplete.is_some();
     }
 }
 
@@ -605,9 +666,9 @@ impl TierActor {
     async fn run(mut self) {
         self.warm_and_report(false).await;
         while !self.stopping {
-            let msg = match self.pending.take() {
+            let msg = match self.pending_system.take() {
                 Some(m) => m,
-                None => match self.pending_system.take() {
+                None => match self.pending.take() {
                     Some(m) => m,
                     None => match self.rx.recv().await {
                         Some(m) => m,
@@ -712,13 +773,14 @@ impl TierActor {
                     return None;
                 }
                 Msg::Cancel { .. } => {}
+                other @ Msg::Reconfigure { .. } => {
+                    // A context switch must apply before this ask: defer the ask behind the prompt.
+                    self.pending_system = Some(other);
+                    self.pending = Some(Msg::Ask(req));
+                    return None;
+                }
                 other => {
-                    // A system prompt waits in its own slot: an ask that follows still cuts the answer.
-                    if matches!(other, Msg::Reconfigure { .. }) {
-                        self.pending_system = Some(other);
-                    } else {
-                        self.pending = Some(other);
-                    }
+                    self.pending = Some(other);
                     break;
                 }
             }
@@ -768,8 +830,9 @@ impl TierActor {
         );
         let (error, kind) = match outcome {
             Outcome::Done => {
-                crate::call::save_answer(
+                crate::call::save_answer_to(
                     &self.shared,
+                    req.call.as_deref(),
                     crate::call::AnswerRecord {
                         id: String::new(),
                         turn: req.turn,
@@ -833,6 +896,7 @@ impl TierActor {
             self.last_screen = None;
         }
         let tier = self.tier.as_str();
+        let last_screen_before = self.last_screen;
         let screen = match &req.shot {
             None => llm::Screen::None,
             Some(sh) if self.last_screen.is_some_and(|h| crate::screen::same_screen(h, sh.hash)) => {
@@ -909,9 +973,18 @@ impl TierActor {
                 }
             }
         };
-        if matches!(outcome, Outcome::Interrupted) {
-            self.session.cancel().await;
-            self.sent = sent_before;
+        match &outcome {
+            Outcome::Done => {}
+            Outcome::Interrupted => {
+                self.session.cancel().await;
+                self.sent = sent_before;
+                self.last_screen = last_screen_before;
+            }
+            Outcome::Failed { .. } => {
+                // The turn was not committed: resend its segments (and its screen) on the next ask.
+                self.sent = sent_before;
+                self.last_screen = last_screen_before;
+            }
         }
         outcome
     }
@@ -941,6 +1014,7 @@ mod tests {
             segs: segs(),
             shot,
             shot_file: None,
+            call: None,
         })
     }
 
@@ -1023,11 +1097,44 @@ mod tests {
         let (mock, _) = MockSession::new(Duration::ZERO, vec!["Лёгкий ", "поток"], 0);
         let (tx, shared, mut rx) = tier(mock);
         *shared.call.lock().unwrap() = Some(dir.path().to_path_buf());
-        tx.send(ask(1, None)).unwrap();
+        let Msg::Ask(mut req) = ask(1, None) else { unreachable!() };
+        req.call = Some(dir.path().to_path_buf());
+        tx.send(Msg::Ask(req)).unwrap();
         assert_eq!(end(&mut rx, 1).await, None);
         crate::call::flush();
         let saved = std::fs::read_to_string(dir.path().join("answers.jsonl")).unwrap();
         assert!(saved.contains("\"text\":\"Лёгкий поток\""), "{saved}");
+    }
+
+    #[tokio::test]
+    async fn answer_finishing_after_a_call_switch_is_not_saved_to_the_new_call() {
+        let (old, new) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+        let (mock, _) = MockSession::new(Duration::from_millis(30), vec!["поздний"], 0);
+        let (tx, shared, mut rx) = tier(mock);
+        *shared.call.lock().unwrap() = Some(old.path().to_path_buf());
+        let Msg::Ask(mut req) = ask(1, None) else { unreachable!() };
+        req.call = Some(old.path().to_path_buf());
+        tx.send(Msg::Ask(req)).unwrap();
+        tokio::time::sleep(Duration::from_millis(5)).await;
+        *shared.call.lock().unwrap() = Some(new.path().to_path_buf());
+        assert_eq!(end(&mut rx, 1).await, None);
+        crate::call::flush();
+        assert!(!old.path().join("answers.jsonl").exists(), "the closed call does not get a late answer");
+        assert!(!new.path().join("answers.jsonl").exists(), "the new call does not inherit it");
+    }
+
+    #[tokio::test]
+    async fn a_system_prompt_applies_before_a_question_queued_after_it() {
+        let (mock, _) = MockSession::new(Duration::from_millis(40), vec!["ok"], 0);
+        let systems = mock.systems.clone();
+        let (tx, _shared, mut rx) = tier(mock);
+        tx.send(ask(1, None)).unwrap();
+        tokio::time::sleep(Duration::from_millis(10)).await;
+        tx.send(Msg::Reconfigure { system: "new-context".into(), warm_cache: false }).unwrap();
+        tx.send(ask(2, None)).unwrap();
+        assert_eq!(end(&mut rx, 2).await, None);
+        let seen = systems.lock().unwrap().clone();
+        assert_eq!(seen.last().map(String::as_str), Some("new-context"), "the next ask uses the new call context: {seen:?}");
     }
 
     #[tokio::test]
@@ -1303,6 +1410,33 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn a_cut_off_question_is_answered_once_the_silence_holds() {
+        let (tx, _task, shared, mut rx) = auto();
+        shared.transcript.lock().unwrap().push(them(0, "Назовите, пожалуйста, виды моделей и как они используются,"));
+        tx.send(Auto::Final).unwrap();
+        settle().await;
+        assert!(drain(&mut rx).0.is_empty(), "a cut-off question waits for the rest");
+        tokio::time::sleep(Duration::from_millis(INCOMPLETE_RETRY_MS + 300)).await;
+        let (starts, _) = drain(&mut rx);
+        assert_eq!(starts, vec!["1 Auto".to_string()], "{starts:?}");
+    }
+
+    #[tokio::test]
+    async fn reset_auto_answers_the_same_question_in_the_next_call() {
+        let (tx, _task, shared, mut rx) = auto();
+        shared.transcript.lock().unwrap().push(them(0, "Что такое горутина?"));
+        tx.send(Auto::Final).unwrap();
+        settle().await;
+        assert_eq!(drain(&mut rx).0, vec!["1 Auto".to_string()]);
+        tx.send(Auto::Reset).unwrap();
+        shared.transcript.lock().unwrap().clear();
+        shared.transcript.lock().unwrap().push(them(10_000, "Что такое горутина?"));
+        tx.send(Auto::Final).unwrap();
+        settle().await;
+        assert_eq!(drain(&mut rx).0, vec!["3 Auto".to_string()], "same question in a new call is answered again");
+    }
+
+    #[tokio::test]
     async fn confirmed_mode_answers_a_question_once_after_the_final() {
         let (tx, _task, shared, mut rx) = auto();
         shared.transcript.lock().unwrap().push(them(0, "Что такое горутина?"));
@@ -1339,6 +1473,19 @@ mod tests {
         settle().await;
         assert!(drain(&mut rx).0.is_empty(), "they are still talking");
         shared.them_speaking.store(false, Ordering::Relaxed);
+        tx.send(Auto::Final).unwrap();
+        settle().await;
+        assert_eq!(drain(&mut rx).0, vec!["1 Auto".to_string()]);
+    }
+
+    #[tokio::test]
+    async fn noise_question_is_not_answered() {
+        let (tx, _task, shared, mut rx) = auto();
+        shared.transcript.lock().unwrap().push(them(0, "Спасибо, это всё?"));
+        tx.send(Auto::Final).unwrap();
+        settle().await;
+        assert!(drain(&mut rx).0.is_empty(), "an acknowledgement with a question mark is not a question to answer");
+        shared.transcript.lock().unwrap().push(them(2000, "Как работает индекс?"));
         tx.send(Auto::Final).unwrap();
         settle().await;
         assert_eq!(drain(&mut rx).0, vec!["1 Auto".to_string()]);
