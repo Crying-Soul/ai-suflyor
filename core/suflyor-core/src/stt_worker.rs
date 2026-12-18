@@ -442,7 +442,7 @@ impl<'a> Worker<'a> {
             text = None;
         }
         let text = text.unwrap_or_default();
-        let question = speaker == Speaker::Them && !text.is_empty() && textproc::is_question(&text);
+        let question = speaker == Speaker::Them && !text.is_empty() && textproc::worth_answering(&text);
         let _ = self.shared.events.send(Event::Final { speaker, t, text: text.clone(), question });
         Some(text).filter(|t| !t.is_empty())
     }
@@ -637,7 +637,9 @@ pub(crate) fn transcribe_wav(state: &mut State, path: &Path, base: &DecodeOption
         }
     };
     let t = Instant::now();
-    let (text, lang) = decode(state, samples, base.clone(), None, base.no_speech_thold, Speaker::Them).map_or((None, None), |(t, lang)| (Some(t), Some(lang)));
+    let mut opts = base.clone();
+    opts.initial_prompt = whisper_prompt(&glossary.join(", "), "");
+    let (text, lang) = decode(state, samples, opts, None, base.no_speech_thold, Speaker::Them).map_or((None, None), |(t, lang)| (Some(t), Some(lang)));
     line.ms = t.elapsed().as_secs_f64() * 1000.0;
     line.lang = lang;
     line.text = text.and_then(|t| if raw { Some(t) } else { textproc::clean(&t, glossary) });
