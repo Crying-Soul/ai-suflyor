@@ -1,7 +1,8 @@
 node_modules/
 dist/
 release/
-whisper/
+whisper/*
+!whisper/VERSION
 .whisper-cache/
 config.json
 recordings/

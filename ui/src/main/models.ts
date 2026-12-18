@@ -37,6 +37,24 @@ let fetch: typeof globalThis.fetch = globalThis.fetch;
 export function useFetch(f: typeof globalThis.fetch): void {
   fetch = f;
 }
+/** The whisper.cpp release the bundled whisper.dll comes from; undefined when not shipped (dev).
+    Read from disk instead of config.ts (it needs electron at import). The entry script sits three
+    levels under the whisper root: ui/dist/main.js in dev, resources/app.asar/dist/main.js installed. */
+export function bundledTag(): string | undefined {
+  const roots = [process.argv[1] ? path.resolve(path.dirname(process.argv[1]), "../../..") : "", process.resourcesPath].filter(Boolean);
+  for (const root of roots) {
+    try {
+      const tag = fs.readFileSync(path.join(root, "whisper", "VERSION"), "utf8").trim();
+      if (/^b\d+$/.test(tag)) return tag;
+    } catch {
+      // not this root
+    }
+  }
+  return undefined;
+}
+
+/** The current fetch (net.fetch once the app wires it): GitHub API calls honor the system proxy too. */
+export const apiFetch = (): typeof globalThis.fetch => fetch;
 
 const jobs = new Map<string, Job>();
 const errors = new Map<string, string>();

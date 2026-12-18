@@ -13,6 +13,11 @@ interface PackSpec {
   progress: string[];
   /** Fetches what is missing and lays the files out; resumes from what is on disk. */
   install(dir: string, job: Job): Promise<void>;
+  /** The build of whisper's native DLLs the pack must match: a mismatched backend segfaults the
+      core at the first model load. The marker file records what was installed; files left by
+      another build count as absent and a download replaces them. `want()` undefined (the app's
+      own build tag is unreadable) disables the check. */
+  tag?: { file: string; want(): string | undefined };
 }
 
 interface Pack {
@@ -26,9 +31,20 @@ const size = (f: string) => (fs.existsSync(f) ? fs.statSync(f).size : 0);
 export function pack(spec: PackSpec): Pack {
   let job: Job | null = null;
   let error: string | undefined;
+  const stale = (dir: string) => {
+    const want = spec.tag?.want();
+    if (want === undefined) return false;
+    let have = "";
+    try {
+      have = fs.readFileSync(path.join(dir, spec.tag!.file), "utf8").trim();
+    } catch {
+      return true;
+    }
+    return have !== want;
+  };
   return {
     status(dir) {
-      const done = spec.files.every((f) => fs.existsSync(path.join(dir, f)));
+      const done = !stale(dir) && spec.files.every((f) => fs.existsSync(path.join(dir, f)));
       const onDisk = spec.progress.reduce((n, f) => n + size(path.join(dir, f)), 0);
       const state: ModelInfo["state"] = job ? "downloading" : done ? "installed" : onDisk ? "partial" : "absent";
       return { ...spec.info, state, received: onDisk, total: spec.info.sizeMb * 1024 * 1024, active: done, error };
@@ -42,7 +58,12 @@ export function pack(spec: PackSpec): Pack {
       progress();
       try {
         fs.mkdirSync(dir, { recursive: true });
+        // fetchFile skips what is on disk: stale files from another build must go first,
+        // progress archives included — a resumed old zip would fail the digest check.
+        if (stale(dir)) for (const f of [...spec.files, ...spec.progress]) fs.rmSync(path.join(dir, f), { force: true });
         await spec.install(dir, current);
+        const want = spec.tag?.want();
+        if (want !== undefined) fs.writeFileSync(path.join(dir, spec.tag!.file), want);
       } catch (e) {
         // Cancelled: no error, the .part files stay for a resume.
         if (!current.controller.signal.aborted) error = e instanceof Error ? e.message : String(e);

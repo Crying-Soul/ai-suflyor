@@ -1,16 +1,17 @@
 // The Vulkan backend for whisper (AMD/Intel GPUs): one small DLL, no runtime of its own
 // (vulkan-1.dll ships with the GPU driver). Built by CI (.github/workflows/vulkan.yml,
 // scripts/build-vulkan.ps1) from the whisper.cpp release the bundled whisper.dll comes from
-// (core/crates/stt/native/include/VERSION): a mismatched ggml-vulkan.dll would not load.
+// (whisper/VERSION, see bundledTag): a mismatched ggml-vulkan.dll segfaults the core.
 import { execFile } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 import { promisify } from "node:util";
-import { sha256 } from "./models.ts"; // .ts: node --test runs this file unbundled
+// .ts: node --test runs this file unbundled
+import { bundledTag, sha256 } from "./models.ts";
 import { fetchFile, pack } from "./pack.ts";
 
-/** The whisper.cpp tag the backend was built from: must match core/crates/stt/native/include/VERSION. */
-export const TAG = "b5907";
+/** The whisper.cpp tag the backend was built from: bump the release with whisper/VERSION. */
+export const TAG = bundledTag() ?? "b5907";
 const RELEASE = `https://github.com/Crying-Soul/ai-suflyor/releases/download/whisper-vulkan-${TAG}`;
 export const ZIP_URL = `${RELEASE}/whisper-vulkan-${TAG}-x64.zip`;
 /** Pinned by hand from the CI build output: these DLLs load into the core, so a swapped archive must not install. */
@@ -28,6 +29,7 @@ export const vulkan = pack({
   },
   files: FILES,
   progress: [ZIP, `${ZIP}.part`],
+  tag: { file: "tag.txt", want: () => TAG },
   async install(dir, job) {
     const zip = path.join(dir, ZIP);
     await fetchFile(ZIP_URL, zip, job);

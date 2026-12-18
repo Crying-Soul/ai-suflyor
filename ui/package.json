@@ -65,7 +65,8 @@
             "whisper.dll",
             "ggml.dll",
             "ggml-base.dll",
-            "ggml-cpu-*.dll"
+            "ggml-cpu-*.dll",
+            "VERSION"
           ]
         },
         {

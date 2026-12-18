@@ -74,3 +74,31 @@ test("fetchFile skips a file that is there and renames the .part when done", asy
     fs.rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test("files left by another build are stale: absent until a download replaces them", async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "pack-"));
+  try {
+    const tag = { file: "tag.txt", want: () => "b999" as string | undefined };
+    let sawOldFile: boolean | undefined;
+    const p = pack({
+      info,
+      files: ["a.dll"],
+      progress: [],
+      tag,
+      async install(d) {
+        sawOldFile = fs.existsSync(path.join(d, "a.dll"));
+        fs.writeFileSync(path.join(d, "a.dll"), "dll");
+      },
+    });
+    fs.writeFileSync(path.join(dir, "a.dll"), "dll of another build");
+    assert.equal(p.status(dir).state, "absent", "files without the matching marker are not installed");
+    await p.download(dir, () => {});
+    assert.equal(sawOldFile, false, "stale files are removed before fetchFile skips them");
+    assert.equal(fs.readFileSync(path.join(dir, tag.file), "utf8"), "b999");
+    assert.equal(p.status(dir).state, "installed");
+    tag.want = () => undefined;
+    assert.equal(p.status(dir).state, "installed", "an unreadable own tag disables the check");
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});

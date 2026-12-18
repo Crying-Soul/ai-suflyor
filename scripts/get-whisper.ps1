@@ -34,6 +34,8 @@ if (-not $server) { throw "whisper-server.exe not found in $asset" }
 # Only what whisper.dll loads; the zip also carries ~40 tools and test programs.
 $keep = "whisper.dll", "ggml.dll", "ggml-base.dll", "ggml-cpu-*.dll", "ggml-cuda.dll", "cudart64_*.dll", "cublas64_*.dll", "cublasLt64_*.dll"
 Get-ChildItem $server.DirectoryName -Include $keep -File -Recurse | Copy-Item -Destination $dir -Force
+# The UI derives the matching CUDA pack from this tag (ui/src/main/cuda.ts); a stale pack must be re-downloaded.
+Set-Content -Path (Join-Path $dir "VERSION") -Value $r.tag_name
 
 $modelFile = Join-Path $dir "ggml-$Model.bin"
 $modelUrl = "https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-$Model.bin"
