@@ -300,7 +300,8 @@ pub enum Event {
         speaker: Speaker,
         t: u64,
         text: String,
-        /// "them" text that reads as a question to the user.
+        /// Text of either side that reads as a question; for "me" it is display-only
+        /// (the user may say the question aloud themselves), auto-answer stays on "them".
         question: bool,
     },
     AnswerStart {

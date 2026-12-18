@@ -434,17 +434,8 @@ impl<'a> Worker<'a> {
 
     /// Sends the final (an empty one removes the row in the UI); returns its text unless empty.
     /// Without headphones the mic hears the speakers: "me" text that repeats recent "them" speech is dropped.
-    fn send_final(&self, speaker: Speaker, t: u64, mut text: Option<String>) -> Option<String> {
-        if let (Speaker::Me, Some(tx)) = (speaker, &text)
-            && is_echo(self.shared, t, tx, live_partial(&self.last_partial[1].1, self.them_partial_at))
-        {
-            info!("[me] echo dropped: {tx}");
-            text = None;
-        }
-        let text = text.unwrap_or_default();
-        let question = speaker == Speaker::Them && !text.is_empty() && textproc::worth_answering(&text);
-        let _ = self.shared.events.send(Event::Final { speaker, t, text: text.clone(), question });
-        Some(text).filter(|t| !t.is_empty())
+    fn send_final(&self, speaker: Speaker, t: u64, text: Option<String>) -> Option<String> {
+        send_final(self.shared, &self.last_partial[Speaker::Me.idx()].1, self.them_partial_at, speaker, t, text)
     }
 
     /// Saves a final to the transcript and the call, and passes "them" speech on.
@@ -467,6 +458,23 @@ impl<'a> Worker<'a> {
             a.on_them_final();
         }
     }
+}
+
+/// Sends the final (an empty one removes the row in the UI); returns its text unless empty.
+/// Without headphones the mic hears the speakers: "me" text that repeats recent "them" speech is dropped.
+fn send_final(shared: &Shared, last_me_partial: &str, them_partial_at: Option<Instant>, speaker: Speaker, t: u64, mut text: Option<String>) -> Option<String> {
+    if let (Speaker::Me, Some(tx)) = (speaker, &text)
+        && is_echo(shared, t, tx, live_partial(last_me_partial, them_partial_at))
+    {
+        info!("[me] echo dropped: {tx}");
+        text = None;
+    }
+    let text = text.unwrap_or_default();
+    // Both speakers: the user may say the question aloud themselves when the recognition
+    // missed the other side; the flag only lights it up, auto-answer stays "them"-only.
+    let question = !text.is_empty() && textproc::worth_answering(&text);
+    let _ = shared.events.send(Event::Final { speaker, t, text: text.clone(), question });
+    Some(text).filter(|t| !t.is_empty())
 }
 
 /// A "them" partial younger than this can still be echoed by the mic.
@@ -787,6 +795,30 @@ mod tests {
         assert!((0.0..=1.0).contains(&p));
         let q = eot.prob(&[0.0; 16_000]).expect("eot prob");
         assert!((0.0..=1.0).contains(&q));
+    }
+
+    #[test]
+    fn me_question_final_carries_the_flag() {
+        let (shared, mut rx) = Shared::for_test();
+        send_final(&shared, "", None, Speaker::Me, 1_000, Some("Что такое горутина?".into()));
+        let Some(Event::Final { speaker, question, text, .. }) = rx.try_recv().ok() else {
+            panic!("no Final event");
+        };
+        assert_eq!(speaker, Speaker::Me);
+        assert!(question, "a me question must carry the flag for the Ответить button");
+        assert_eq!(text, "Что такое горутина?");
+        // An echo-dropped me final keeps the flag off.
+        shared.transcript.lock().unwrap().push(crate::FinalSegment {
+            speaker: Speaker::Them,
+            t_ms: 2_000,
+            end_ms: 3_000,
+            text: "Расскажите про свой последний проект".into(),
+        });
+        send_final(&shared, "", None, Speaker::Me, 2_100, Some("Расскажите про свой последний проект".into()));
+        let Some(Event::Final { question, .. }) = rx.try_recv().ok() else {
+            panic!("no Final event");
+        };
+        assert!(!question, "an empty (echo-dropped) final has no question flag");
     }
 
     #[test]

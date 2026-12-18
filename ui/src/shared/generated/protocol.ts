@@ -48,7 +48,8 @@ export type ErrorKind = "cancelled" | "retracted" | "auth" | "rate_limit" | "ove
 
 export type Event = { "ev": "ready", version: string, } | { "ev": "status" } & Status | { "ev": "level", speaker: Speaker, rms: number, peak: number, } | { "ev": "vad", speaker: Speaker, active: boolean, t: number, } | { "ev": "partial", speaker: Speaker, t: number, stable: string, tail: string, } | { "ev": "final", speaker: Speaker, t: number, text: string, 
 /**
- * "them" text that reads as a question to the user.
+ * Text of either side that reads as a question; for "me" it is display-only
+ * (the user may say the question aloud themselves), auto-answer stays on "them".
  */
 question: boolean, } | { "ev": "answer_start", id: number, 
 /**
