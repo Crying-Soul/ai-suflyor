@@ -1,4 +1,5 @@
-import type { CallInfo, CallMode, CallsTree, NodeData, NodeKind } from "../shared/protocol";
+import type { CallInfo, CallMode, CallsTree, GlossaryPart, NodeData, NodeKind } from "../shared/protocol";
+import { PRESETS } from "../shared/protocol";
 import { $, api, askConfirm, el, guardPopups } from "./common";
 import { render as md } from "./md";
 
@@ -225,17 +226,18 @@ function renderPane(n: NodeData): void {
   const head = el("header", "pane-head");
   const h = el("h2", "", n.title);
   const kindBase = n.kind === "profile" ? "Для всех звонков" : n.kind === "folder" ? "Папка" : n.started ? `Звонок от ${new Date(n.started).toLocaleString("ru-RU", { dateStyle: "long", timeStyle: "short" })}` : "Звонок";
+  const presetLabel = n.preset ? PRESETS[n.preset]?.label : undefined;
   const kindText = (mode = n.mode ?? "interview", isolated = n.isolated === true) =>
-    kindBase + (n.kind === "call" ? (mode === "exam" ? " · экзамен · изолированный" : isolated ? " · изолированный" : "") : "");
+    kindBase + (n.kind === "call" ? (mode === "exam" ? " · экзамен · изолированный" : isolated ? " · изолированный" : "") : "") + (presetLabel ? ` · пресет «${presetLabel}»` : "");
   const kindEl = el("p", "kind", kindText());
-  head.append(kindEl, h, el("p", "hint", KIND_NOTE[n.kind]));
+  const need = n.preset && n.files.length === 0 && !n.inheritedFiles ? PRESETS[n.preset]?.checklist.join(", ") : "";
+  head.append(kindEl, h, el("p", "hint", KIND_NOTE[n.kind] + (need ? ` Что загрузить: ${need}.` : "")));
 
   const isLive = n.kind === "call" && live?.dir === n.dir;
   const [actions, tools] = paneActions(n, isLive);
   head.append(...[actions, tools].filter((x) => x.childElementCount));
 
-  const form = el("form", "node-form");
-  form.autocomplete = "off";
+  const form = Object.assign(el("form", "node-form"), { autocomplete: "off" });
   const title = Object.assign(el("input", "input"), { type: "text", value: n.title, required: true });
   const notes = Object.assign(el("textarea", "textarea notes"), { value: n.context, rows: 9 });
   const glossary = Object.assign(el("textarea", "textarea"), { value: n.glossary.join("\n"), rows: 4 });
@@ -245,38 +247,31 @@ function renderPane(n: NodeData): void {
     dirty = true;
     setState("pending", "Есть несохранённые изменения");
   });
-  let wasExam = (n.mode ?? "interview") === "exam";
-  let interviewIsolation = !wasExam && n.isolated === true;
+  const st = { wasExam: (n.mode ?? "interview") === "exam", interviewIsolation: !((n.mode ?? "interview") === "exam") && n.isolated === true };
   const syncMode = (initial = false) => {
     const exam = modeValue() === "exam";
     if (!initial) {
-      if (exam === wasExam) return;
+      if (exam === st.wasExam) return;
       if (exam) {
-        interviewIsolation = isolatedValue() === true;
+        st.interviewIsolation = isolatedValue() === true;
         setIsolated(true);
-      } else {
-        setIsolated(interviewIsolation);
-      }
-      wasExam = exam;
-      dirty = true;
-      setState("pending", "Есть несохранённые изменения");
-    } else if (exam) {
-      setIsolated(true);
-    }
+      } else setIsolated(st.interviewIsolation);
+      st.wasExam = exam;
+      markDirty();
+    } else if (exam) setIsolated(true);
     disableIsolation(exam);
     stage.disabled = exam;
   };
   mode.onchange = () => syncMode();
   if (n.kind === "call") syncMode(true);
-  typed = () => ({
-    title: title.value,
-    context: notes.value,
-    glossary: glossary.value.split("\n"),
-    stage: stageValue(),
-    mode: modeValue(),
-    isolated: isolatedValue(),
-  });
+  typed = () => ({ title: title.value, context: notes.value, glossary: glossary.value.split("\n"), stage: stageValue(), mode: modeValue(), isolated: isolatedValue(), ...(n.kind === "folder" ? { preset: presetValue() } : {}) });
+  const markDirty = () => {
+    dirty = true;
+    setState("pending", "Есть несохранённые изменения");
+  };
+  const [preset, presetValue] = presetSelect(n, notes, markDirty);
   if (n.kind !== "profile") form.append(field("Название", title));
+  if (n.kind === "folder") form.append(field("Пресет", preset, "Шаблон заметок и режим, которые звонки папки наследуют при создании. Смена пресета переписывает шаблон заметок, пока заметки не менялись."));
   if (n.kind === "call") {
     form.append(
       field("Режим", mode, "Экзамен отвечает строго по материалам звонка и папки и всегда изолирован: «Обо мне» и прошлые звонки не подключаются."),
@@ -286,13 +281,10 @@ function renderPane(n: NodeData): void {
   }
   form.append(
     field("Заметки", notes, "Markdown. Claude читает это перед каждым ответом."),
-    field("Глоссарий", glossary, "Один термин на строку: имена, продукты, технологии. Подсказывает Whisper, как их писать."),
+    field("Глоссарий", glossarySection(n, glossary, markDirty), "Свои термины — чипами («Списком» — по одному в строке). Папка, профиль и подобранные из файлов — только читаются."),
     filesField(n),
   );
-  form.addEventListener("input", () => {
-    dirty = true;
-    setState("pending", "Есть несохранённые изменения");
-  });
+  form.addEventListener("input", markDirty);
   saveForm = async () => {
     const nextMode = modeValue() ?? "interview";
     const iso = n.kind === "call" && (nextMode === "exam" || isolatedValue() === true);
@@ -306,6 +298,7 @@ function renderPane(n: NodeData): void {
       stage: stageValue(),
       mode: modeValue(),
       isolated: n.kind === "call" ? iso : undefined,
+      preset: presetValue(),
     });
     dirty = false;
     n.title = n.kind === "profile" ? n.title : title.value.trim() || n.title;
@@ -356,6 +349,83 @@ function renderPane(n: NodeData): void {
     else body.append(rehearsal(n), form, summary, log);
   } else body.append(form);
   pane.replaceChildren(body, footer);
+}
+
+/** The folder's role preset; switching swaps the notes template while the notes hold the old one verbatim. */
+function presetSelect(n: NodeData, notes: HTMLTextAreaElement, onChange: () => void): [HTMLSelectElement, () => string | undefined] {
+  const s = el("select", "select");
+  const cur = n.preset ?? "";
+  const options: [string, string][] = [["", "Без пресета"], ...Object.entries(PRESETS).map(([id, p]) => [id, p.label] as [string, string])];
+  if (cur && !PRESETS[cur]) options.push([cur, cur]); // an id from a newer build: visible, so a save never resets it
+  s.append(...options.map(([v, label]) => Object.assign(el("option"), { value: v, textContent: label, selected: (n.preset ?? "") === v })));
+  s.onchange = () => {
+    onChange();
+    const p = PRESETS[s.value];
+    // Re-template only untouched notes: verbatim one of the preset templates (the saved
+    // n.context may be the user's own text after a save — it must never be overwritten).
+    if (p && Object.values(PRESETS).some((x) => x.folderNotes === notes.value)) notes.value = p.folderNotes;
+  };
+  return [s, () => (n.kind === "folder" ? s.value : undefined)];
+}
+
+/** Own terms as chips (the textarea stays the save-form source); other layers are read-only rows.
+ *  A pinned auto term moves into own terms: on the next save the core counts it as declared. */
+function glossarySection(n: NodeData, glossary: HTMLTextAreaElement, onChange: () => void): HTMLDivElement {
+  const wrap = el("div", "glossary");
+  const chipsEl = el("div", "chips");
+  const rows = el("div", "glossary-rows");
+  let listMode = false;
+  glossary.hidden = true;
+  const own = (): string[] => glossary.value.split("\n").map((t) => t.trim()).filter(Boolean);
+  const setOwn = (terms: string[]): void => {
+    glossary.value = terms.join("\n");
+    render();
+    onChange();
+  };
+  const addBox = Object.assign(el("input", "chip-add"), { type: "text", placeholder: "+ термин", "aria-label": "Добавить термин глоссария" });
+  const chipEl = (term: string, removable = false): HTMLElement => {
+    const c = el("span", "chip", term);
+    if (!removable) return c;
+    const x = el("button", "chip-x", "×");
+    x.type = "button";
+    x.setAttribute("aria-label", `Убрать термин «${term}»`);
+    x.onclick = () => setOwn(own().filter((v) => v !== term));
+    c.append(x);
+    return c;
+  };
+  addBox.addEventListener("keydown", (e) => {
+    if (e.key !== "Enter") return;
+    e.preventDefault();
+    const t = addBox.value.trim();
+    if (t && !own().some((x) => x.toLowerCase() === t.toLowerCase())) setOwn([...own(), t]);
+    addBox.value = "";
+  });
+  const listBtn = button("Списком", "tool", () => {
+    listMode = !listMode;
+    glossary.hidden = !listMode;
+    listBtn.textContent = listMode ? "Чипами" : "Списком";
+  });
+  const ownLayer: GlossaryPart["layer"] = n.kind === "call" ? "call" : n.kind === "folder" ? "folder" : "profile";
+  const CAPTIONS: Partial<Record<GlossaryPart["layer"], string>> = { auto: "Из файлов ≈", config: "Общие", folder: "Папка", profile: "Профиль" };
+  const caption = (layer: GlossaryPart["layer"]): string => (layer === ownLayer ? "" : CAPTIONS[layer] ?? "");
+  const render = (): void => {
+    rows.replaceChildren();
+    chipsEl.replaceChildren(...own().map((t) => chipEl(t, true)));
+    chipsEl.append(addBox);
+    for (const p of parts) {
+      const cap = caption(p.layer);
+      if (!cap) continue;
+      rows.append(el("p", "gloss-row", el("span", "gloss-cap", cap), ...p.terms.map((t) => chipEl(t))));
+    }
+  };
+  let parts: GlossaryPart[] = [];
+  void api.calls.glossary(n.dir).then((p) => {
+    parts = p;
+    render();
+  }).catch(fail);
+  render();
+  wrap.append(chipsEl, rows, glossary, listBtn);
+  return wrap;
 }
 
 /** An in-page dialog with a folder select; resolves to the chosen folder or null. */

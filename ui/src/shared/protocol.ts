@@ -1,6 +1,6 @@
 // The core's protocol (NDJSON over its stdio) is generated from core/crates/protocol by ts-rs
 // (`cargo test` rewrites generated/protocol.ts); this file adds the UI's own types.
-import type { Event } from "./generated/protocol";
+import type { Event, GlossaryPart } from "./generated/protocol";
 
 export type * from "./generated/protocol";
 import type { Command, ErrorKind, Speaker } from "./generated/protocol";
@@ -101,6 +101,53 @@ export interface TranscriptLine {
 /** One context node as the «Звонки» window edits it. Call-only fields are absent on the others. */
 export type CallMode = "interview" | "exam";
 
+/** Role preset of a folder: note templates and defaults its calls inherit at creation. */
+export interface Preset {
+  label: string;
+  folderNotes: string;
+  callNotes: string;
+  mode: CallMode;
+  stage: string;
+  /** What to load into the folder for this role; the pane shows it while the files are empty. */
+  checklist: string[];
+}
+
+/** The four role presets, keyed by meta.json `preset` id. */
+export const PRESETS: Record<string, Preset> = {
+  interview: {
+    label: "Собеседование",
+    folderNotes: "## Вакансия\n\n## Компания\n\n## Люди\n",
+    callNotes: "## Цели звонка\n\n## Интервьюер\n",
+    mode: "interview",
+    stage: "tech",
+    checklist: ["резюме в «Обо мне»", "вакансия и заметки о компании"],
+  },
+  exam: {
+    label: "Экзамен / тест",
+    folderNotes: "## Предмет\n\n## Темы\n\n## Формулы и определения\n",
+    callNotes: "## Что спросили\n",
+    mode: "exam",
+    stage: "",
+    checklist: ["конспекты или методичку предмета"],
+  },
+  client: {
+    label: "Клиент / продажа",
+    folderNotes: "## Продукт\n\n## Боли клиента\n\n## Возражения\n",
+    callNotes: "## Цель встречи\n\n## Контекст\n",
+    mode: "interview",
+    stage: "final",
+    checklist: ["бриф или описание проекта"],
+  },
+  meeting: {
+    label: "Рабочая встреча",
+    folderNotes: "## Проект\n\n## Участники\n\n## Решения\n",
+    callNotes: "## Повестка\n",
+    mode: "interview",
+    stage: "",
+    checklist: ["список участников и повестки"],
+  },
+};
+
 export interface NodeData {
   dir: string;
   kind: NodeKind;
@@ -116,6 +163,10 @@ export interface NodeData {
   stage?: string;
   /** Call mode (meta.json `mode`): "interview" or "exam". */
   mode?: CallMode;
+  /** Role preset of the folder; a call copies it at creation. */
+  preset?: string;
+  /** Files a call inherits from its folder (they feed the glossary and the answers). */
+  inheritedFiles?: number;
   /** Isolated call: only this call and its folder; no profile or earlier calls. Exams are always isolated. */
   isolated?: boolean;
   /** The call's brief.md without its header (likely questions, vacancy gaps), if built. */
@@ -132,6 +183,8 @@ export interface NodePatch {
   stage?: string;
   /** Calls only. */
   mode?: CallMode;
+  /** Folders only: the role preset id (empty: none). */
+  preset?: string;
   /** Calls only. */
   isolated?: boolean;
 }
@@ -140,8 +193,10 @@ interface CallsApi {
   tree(): Promise<CallsTree>;
   node(dir: string): Promise<NodeData>;
   save(dir: string, patch: NodePatch): Promise<void>;
-  createFolder(title: string): Promise<string>;
+  createFolder(title: string, preset?: string): Promise<string>;
   createCall(folder: string, title: string): Promise<string>;
+  /** The assembled glossary of a node grouped by layer ("call" is the node's own meta glossary). */
+  glossary(dir: string): Promise<GlossaryPart[]>;
   /** No paths: a file/folder dialog asks (macOS: both at once); false when canceled. */
   addFiles(dir: string, paths?: string[]): Promise<boolean>;
   /** Folder dialog; nested files are imported recursively; false when canceled. */

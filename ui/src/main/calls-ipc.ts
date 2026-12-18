@@ -119,7 +119,16 @@ export function registerCallsIpc(deps: CallsDeps): void {
     calls.save(d.dataDir(), dir, patch);
     contextChanged(dir);
   });
-  ipcMain.handle("calls:create-folder", (_e, title: string) => calls.createFolder(d.dataDir(), title));
+  ipcMain.handle("calls:create-folder", (_e, title: string, preset?: string) => calls.createFolder(d.dataDir(), title, preset));
+  ipcMain.handle("calls:glossary", async (_e, dir: string) => {
+    try {
+      calls.kindOf(d.dataDir(), dir);
+    } catch {
+      throw new Error("запрос вне папки данных");
+    }
+    const { stdout } = await d.runCore(["glossary", dir, ...coreArgs()], 60_000);
+    return JSON.parse(stdout.trim() || "[]");
+  });
   ipcMain.handle("calls:create-call", (_e, folder: string, title: string) => calls.createCall(d.dataDir(), folder, title));
   ipcMain.handle("calls:add-files", (_e, dir: string, paths?: string[]) => addFiles(dir, paths));
   ipcMain.handle("calls:add-folder", (_e, dir: string) => addFolder(dir));

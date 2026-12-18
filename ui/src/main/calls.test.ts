@@ -15,6 +15,14 @@ test("folders, calls, files, save and migration", async () => {
   const f = calls.createFolder(data, "Яндекс: Маркет?");
   assert.equal(path.basename(f), "яндекс-маркет");
   assert.equal(path.basename(calls.createFolder(data, "Яндекс: Маркет?")), "яндекс-маркет-2");
+  const examFolder = calls.createFolder(data, "Предмет", "exam");
+  assert.equal(JSON.parse(fs.readFileSync(path.join(examFolder, "meta.json"), "utf8")).preset, "exam");
+  assert.ok(fs.readFileSync(path.join(examFolder, "context.md"), "utf8").includes("## Предмет"));
+  const examCall = calls.createCall(data, examFolder, "Билет");
+  const examMeta = JSON.parse(fs.readFileSync(path.join(examCall, "meta.json"), "utf8"));
+  assert.equal(examMeta.preset, "exam");
+  assert.equal(examMeta.mode, "exam");
+  assert.ok(fs.readFileSync(path.join(examCall, "context.md"), "utf8").includes("## Что спросили"));
   const c = calls.createCall(data, f, "Тех секция");
   assert.match(path.basename(c), /^\d{4}-\d{2}-\d{2}-\d{4}-тех-секция$/);
   assert.throws(() => calls.createCall(data, c, "x"));
@@ -36,7 +44,7 @@ test("folders, calls, files, save and migration", async () => {
   assert.ok(n.started);
 
   const t = await calls.tree(data);
-  assert.equal(t.folders[0]!.calls[0]!.title, "Системный дизайн");
+  assert.equal(t.folders.find((x) => x.dir === f)!.calls[0]!.title, "Системный дизайн");
   assert.equal((await calls.node(data, t.profile)).glossary[0], "Kafka");
   assert.throws(() => calls.filePath(data, c, "../meta.json"));
   calls.removeFile(data, c, "cv.txt");
@@ -87,12 +95,12 @@ test("search, export and move of a call", async () => {
 
 test("templates, stage, brief and profile suggestions", async () => {
   const data = fs.mkdtempSync(path.join(os.tmpdir(), "calls-"));
-  // A profile never saved shows the template; folders and calls are created with theirs.
+  // A profile never saved shows the template; folders and calls are created with their preset's notes.
   assert.equal((await calls.node(data, path.join(data, "profile"))).context, calls.TEMPLATES.profile);
   const f = calls.createFolder(data, "Acme");
-  assert.equal((await calls.node(data, f)).context, calls.TEMPLATES.folder);
+  assert.equal((await calls.node(data, f)).context, calls.PRESETS.interview!.folderNotes);
   const c = calls.createCall(data, f, "Тех");
-  assert.equal((await calls.node(data, c)).context, calls.TEMPLATES.call);
+  assert.equal((await calls.node(data, c)).context, calls.PRESETS.interview!.callNotes);
 
   calls.save(data, c, { title: "Тех", context: "x", glossary: [], stage: "tech" });
   assert.equal((await calls.node(data, c)).stage, "tech");

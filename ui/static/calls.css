@@ -113,3 +113,14 @@ dialog h2 { font-size: var(--text-lg); }
   .field > label { padding-top: 0; }
   .pane-body { padding-inline: var(--space-lg); }
 }
+
+/* Glossary chips: own terms editable (a × removes), other layers read-only with a caption. */
+.glossary .chips { display: flex; flex-wrap: wrap; gap: var(--space-3xs); align-items: center; }
+.glossary .chip { display: inline-flex; align-items: center; gap: var(--space-3xs); padding: 2px var(--space-2xs); border-radius: var(--radius-inner); background: color-mix(in oklab, var(--color-light) 10%, transparent); font: var(--text-sm)/1.4 var(--font-body); }
+.glossary .chip .chip-x { border: 0; padding: 0 var(--space-3xs); background: none; color: var(--color-muted); cursor: pointer; }
+.glossary .chip .chip-x:hover { color: var(--color-error); }
+.glossary .chip-add { min-width: 9rem; border: 0; background: none; color: var(--color-ink-2); font: var(--text-sm)/1.4 var(--font-body); }
+.glossary .chip-add:focus-visible { outline: 2px solid var(--color-focus); outline-offset: 2px; }
+.glossary .gloss-row { display: flex; flex-wrap: wrap; align-items: baseline; gap: var(--space-3xs); margin: 0; }
+.glossary .gloss-cap { min-width: 7rem; color: var(--color-muted); font: 500 var(--text-xs)/1.6 var(--font-body); }
+.glossary .tool { justify-self: start; }

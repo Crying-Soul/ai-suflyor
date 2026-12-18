@@ -10,11 +10,9 @@ const CONTEXT_EXT = new Set([".md", ".txt", ".pdf", ".docx"]);
 /** Files whose text the core extracts into `files/.text` (`suflyor-core extract`). */
 export const isDocument = (name: string) => [".pdf", ".docx"].includes(path.extname(name).toLowerCase());
 
-/** Notes of a new node: the sections the core's prompts refer to by name. */
-export const TEMPLATES: Record<NodeKind, string> = {
+/** Notes of a new profile: the sections the core's prompts refer to by name (folders and calls get a preset's notes). */
+export const TEMPLATES: { profile: string } = {
   profile: "## Стек и грейд\n\n## Истории (STAR, цифры)\n\n## Факты и красные линии\nЗарплатные ожидания, срок выхода, формат работы, о чём не говорить.\n\n## Как я говорю\n2–3 ваших типичных фразы.\n",
-  folder: "## Вакансия\n\n## Компания\n\n## Люди\n",
-  call: "## Цели звонка\n\n## Интервьюер\n",
 };
 
 /** Interview stages a call can be (meta.json `stage`); the core adds a line of focus for each. */
@@ -23,6 +21,52 @@ const STAGES = ["hr", "tech", "system_design", "final"];
 const MODES = ["interview", "exam"];
 /** Same parsing as the core's CallMode: trim and case-insensitive, unknown means interview. */
 const modeOf = (v: unknown): "interview" | "exam" => (typeof v === "string" && v.trim().toLowerCase() === "exam" ? "exam" : "interview");
+
+/** Role presets of a folder: note templates and defaults its calls inherit at creation. */
+interface Preset {
+  label: string;
+  folderNotes: string;
+  callNotes: string;
+  mode: "interview" | "exam";
+  stage: string;
+  checklist: string[];
+}
+
+/** The four role presets, keyed by meta.json `preset` id. */
+export const PRESETS: Record<string, Preset> = {
+  interview: {
+    label: "Собеседование",
+    folderNotes: "## Вакансия\n\n## Компания\n\n## Люди\n",
+    callNotes: "## Цели звонка\n\n## Интервьюер\n",
+    mode: "interview",
+    stage: "tech",
+    checklist: ["резюме в «Обо мне»", "вакансия и подготовка к интервью"],
+  },
+  exam: {
+    label: "Экзамен / тест",
+    folderNotes: "## Предмет\n\n## Темы\n\n## Формулы и определения\n",
+    callNotes: "## Что спросили\n",
+    mode: "exam",
+    stage: "",
+    checklist: ["конспекты или методичку предмета"],
+  },
+  client: {
+    label: "Клиент / продажа",
+    folderNotes: "## Продукт\n\n## Боли клиента\n\n## Возражения\n",
+    callNotes: "## Цель встречи\n\n## Контекст\n",
+    mode: "interview",
+    stage: "final",
+    checklist: ["бриф или описание проекта"],
+  },
+  meeting: {
+    label: "Рабочая встреча",
+    folderNotes: "## Проект\n\n## Участники\n\n## Решения\n",
+    callNotes: "## Повестка\n",
+    mode: "interview",
+    stage: "",
+    checklist: ["список участников и повестки"],
+  },
+};
 
 /** The section of the summary that lists facts to add to the profile. */
 const SUGGEST_HEADING = "## Добавить в профиль";
@@ -189,6 +233,9 @@ export async function node(dataDir: string, dir: string): Promise<NodeData> {
     data.stage = typeof meta.stage === "string" ? meta.stage : "";
     data.mode = modeOf(meta.mode);
     data.isolated = data.mode === "exam" || meta.isolated === true;
+    data.preset = typeof meta.preset === "string" ? meta.preset : undefined;
+    const folderDir = path.dirname(dir);
+    data.inheritedFiles = (await files(folderDir)).length;
     // The first line is the core's cache key (`<!-- source: … -->`).
     data.brief = (await read(path.join(dir, "brief.md"))).replace(/^<!--[^\n]*-->\n/, "").trim() || undefined;
     data.suggestions = suggestions(data.summary);
@@ -224,6 +271,11 @@ export function save(dataDir: string, dir: string, patch: NodePatch): void {
   const meta = readJson(metaPath);
   if (kind !== "profile" && patch.title.trim()) meta.title = patch.title.trim();
   meta.glossary = patch.glossary.map((g) => g.trim()).filter(Boolean);
+  if (kind === "folder" && patch.preset !== undefined) {
+    const id = patch.preset && patch.preset in PRESETS ? patch.preset : undefined;
+    if (id) meta.preset = id;
+    else delete meta.preset;
+  }
   // The cached brief was built from the other mode's context (e.g. with the profile or another stage).
   if (kind === "call" && saveCallMeta(meta, patch)) fs.rmSync(path.join(dir, "brief.md"), { force: true });
   writeAtomic(metaPath, JSON.stringify(meta, null, 2) + "\n");
@@ -264,6 +316,26 @@ function transcriptNonEmpty(file: string): boolean {
   }
 }
 
+export function createFolder(dataDir: string, name: string, preset = "interview"): string {
+  const id = preset in PRESETS ? preset : "interview";
+  const p = PRESETS[id] ?? PRESETS.interview!;
+  return create(slug(path.join(dataDir, "folders"), name), { title: name.trim(), glossary: [], preset: id }, p.folderNotes);
+}
+
+export function createCall(dataDir: string, folder: string, name: string): string {
+  if (kindOf(dataDir, folder) !== "folder") throw new Error("звонок создаётся только в папке");
+  const fid = String(readJson(path.join(folder, "meta.json")).preset ?? "interview");
+  const p = PRESETS[fid] ?? PRESETS.interview!;
+  const now = new Date();
+  const q = (n: number) => String(n).padStart(2, "0");
+  // Names sort by time: the core takes earlier calls' summaries by this order.
+  const stamp = `${now.getFullYear()}-${q(now.getMonth() + 1)}-${q(now.getDate())}-${q(now.getHours())}${q(now.getMinutes())}-`;
+  const meta: Record<string, unknown> = { title: name.trim(), glossary: [], preset: PRESETS[fid] ? fid : "interview", started: now.toISOString() };
+  if (p.mode === "exam") meta.mode = "exam";
+  if (p.stage) meta.stage = p.stage;
+  return create(slug(path.join(folder, "calls"), name, stamp), meta, p.callNotes);
+}
+
 /** A call opened for the first time (nothing recorded yet) starts now, not when it was created. */
 export function markStarted(dir: string): void {
   const metaPath = path.join(dir, "meta.json");
@@ -271,19 +343,6 @@ export function markStarted(dir: string): void {
   const meta = readJson(metaPath);
   meta.started = new Date().toISOString();
   writeAtomic(metaPath, JSON.stringify(meta, null, 2) + "\n");
-}
-
-export function createFolder(dataDir: string, name: string): string {
-  return create(slug(path.join(dataDir, "folders"), name), { title: name.trim(), glossary: [] }, TEMPLATES.folder);
-}
-
-export function createCall(dataDir: string, folder: string, name: string): string {
-  if (kindOf(dataDir, folder) !== "folder") throw new Error("звонок создаётся только в папке");
-  const now = new Date();
-  const p = (n: number) => String(n).padStart(2, "0");
-  // Names sort by time: the core takes earlier calls' summaries by this order.
-  const stamp = `${now.getFullYear()}-${p(now.getMonth() + 1)}-${p(now.getDate())}-${p(now.getHours())}${p(now.getMinutes())}-`;
-  return create(slug(path.join(folder, "calls"), name, stamp), { title: name.trim(), glossary: [], started: now.toISOString() }, TEMPLATES.call);
 }
 
 /** Moves `fact` from the call's «Добавить в профиль» into the profile notes. */
