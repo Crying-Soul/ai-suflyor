@@ -19,6 +19,10 @@ export const TEMPLATES: Record<NodeKind, string> = {
 
 /** Interview stages a call can be (meta.json `stage`); the core adds a line of focus for each. */
 const STAGES = ["hr", "tech", "system_design", "final"];
+/** Call modes (meta.json `mode`); an exam is always isolated. */
+const MODES = ["interview", "exam"];
+/** Same parsing as the core's CallMode: trim and case-insensitive, unknown means interview. */
+const modeOf = (v: unknown): "interview" | "exam" => (typeof v === "string" && v.trim().toLowerCase() === "exam" ? "exam" : "interview");
 
 /** The section of the summary that lists facts to add to the profile. */
 const SUGGEST_HEADING = "## Добавить в профиль";
@@ -183,12 +187,35 @@ export async function node(dataDir: string, dir: string): Promise<NodeData> {
     data.transcript = await transcript(dir);
     data.answers = (await read(path.join(dir, "answers.jsonl"))).split("\n").filter((l) => l.trim()).length;
     data.stage = typeof meta.stage === "string" ? meta.stage : "";
-    data.isolated = meta.isolated === true;
+    data.mode = modeOf(meta.mode);
+    data.isolated = data.mode === "exam" || meta.isolated === true;
     // The first line is the core's cache key (`<!-- source: … -->`).
     data.brief = (await read(path.join(dir, "brief.md"))).replace(/^<!--[^\n]*-->\n/, "").trim() || undefined;
     data.suggestions = suggestions(data.summary);
   }
   return data;
+}
+
+/** Call-only fields of meta.json; returns true when the context shaping the brief changed. */
+function saveCallMeta(meta: Record<string, unknown>, patch: NodePatch): boolean {
+  const wasMode = modeOf(meta.mode);
+  const wasIsolated = wasMode === "exam" || meta.isolated === true;
+  const wasStage = typeof meta.stage === "string" ? meta.stage : "";
+  if (patch.stage !== undefined) {
+    if (STAGES.includes(patch.stage)) meta.stage = patch.stage;
+    else delete meta.stage;
+  }
+  if (patch.mode !== undefined) {
+    if (MODES.includes(patch.mode)) meta.mode = patch.mode;
+    else delete meta.mode;
+  }
+  const exam = modeOf(meta.mode) === "exam";
+  if (patch.isolated !== undefined) {
+    if (patch.isolated || exam) meta.isolated = true;
+    else delete meta.isolated;
+  }
+  const stage = typeof meta.stage === "string" ? meta.stage : "";
+  return (exam ? "exam" : "interview") !== wasMode || (exam || meta.isolated === true) !== wasIsolated || stage !== wasStage;
 }
 
 export function save(dataDir: string, dir: string, patch: NodePatch): void {
@@ -197,17 +224,8 @@ export function save(dataDir: string, dir: string, patch: NodePatch): void {
   const meta = readJson(metaPath);
   if (kind !== "profile" && patch.title.trim()) meta.title = patch.title.trim();
   meta.glossary = patch.glossary.map((g) => g.trim()).filter(Boolean);
-  if (kind === "call" && patch.stage !== undefined) {
-    if (STAGES.includes(patch.stage)) meta.stage = patch.stage;
-    else delete meta.stage;
-  }
-  if (kind === "call" && patch.isolated !== undefined) {
-    const was = meta.isolated === true;
-    if (patch.isolated) meta.isolated = true;
-    else delete meta.isolated;
-    // The cached brief was built from the other mode's context (e.g. with the profile).
-    if ((patch.isolated === true) !== was) fs.rmSync(path.join(dir, "brief.md"), { force: true });
-  }
+  // The cached brief was built from the other mode's context (e.g. with the profile or another stage).
+  if (kind === "call" && saveCallMeta(meta, patch)) fs.rmSync(path.join(dir, "brief.md"), { force: true });
   writeAtomic(metaPath, JSON.stringify(meta, null, 2) + "\n");
   writeAtomic(path.join(dir, "context.md"), patch.context);
 }

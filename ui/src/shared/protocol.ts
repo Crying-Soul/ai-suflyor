@@ -99,6 +99,8 @@ export interface TranscriptLine {
 }
 
 /** One context node as the «Звонки» window edits it. Call-only fields are absent on the others. */
+export type CallMode = "interview" | "exam";
+
 export interface NodeData {
   dir: string;
   kind: NodeKind;
@@ -112,7 +114,9 @@ export interface NodeData {
   answers?: number;
   /** Interview stage of a call (meta.json `stage`): "", hr, tech, system_design, final. */
   stage?: string;
-  /** Isolated call: only this call and its folder; no profile or earlier calls. */
+  /** Call mode (meta.json `mode`): "interview" or "exam". */
+  mode?: CallMode;
+  /** Isolated call: only this call and its folder; no profile or earlier calls. Exams are always isolated. */
   isolated?: boolean;
   /** The call's brief.md without its header (likely questions, vacancy gaps), if built. */
   brief?: string;
@@ -126,6 +130,8 @@ export interface NodePatch {
   glossary: string[];
   /** Calls only. */
   stage?: string;
+  /** Calls only. */
+  mode?: CallMode;
   /** Calls only. */
   isolated?: boolean;
 }

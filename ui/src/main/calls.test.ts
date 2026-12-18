@@ -168,6 +168,37 @@ test("folders are added recursively and keep relative paths", async () => {
   }
 });
 
+test("exam mode is isolated and drops the stale brief", async () => {
+  const data = fs.mkdtempSync(path.join(os.tmpdir(), "calls-mode-"));
+  try {
+    const folder = calls.createFolder(data, "DB");
+    const call = calls.createCall(data, folder, "Exam");
+    assert.equal((await calls.node(data, call)).mode, "interview");
+    fs.writeFileSync(path.join(call, "brief.md"), "<!-- source: old -->\nold\n");
+    calls.save(data, call, { title: "Exam", context: "x", glossary: [], mode: "exam", isolated: false });
+    const exam = await calls.node(data, call);
+    assert.equal(exam.mode, "exam");
+    assert.equal(exam.isolated, true, "an exam is always isolated");
+    assert.equal(JSON.parse(fs.readFileSync(path.join(call, "meta.json"), "utf8")).mode, "exam");
+    assert.ok(!fs.existsSync(path.join(call, "brief.md")), "switching mode drops the stale brief");
+    calls.save(data, call, { title: "Exam", context: "x", glossary: [], mode: "interview", isolated: false });
+    const back = await calls.node(data, call);
+    assert.equal(back.mode, "interview");
+    assert.equal(back.isolated, false);
+    assert.equal(JSON.parse(fs.readFileSync(path.join(call, "meta.json"), "utf8")).isolated, undefined);
+    // The core accepts "Exam"/" exam " as an exam; the UI reads it the same way.
+    fs.writeFileSync(path.join(call, "meta.json"), JSON.stringify({ title: "Exam", mode: " Exam " }));
+    const legacy = await calls.node(data, call);
+    assert.equal(legacy.mode, "exam");
+    assert.equal(legacy.isolated, true);
+    fs.writeFileSync(path.join(call, "brief.md"), "<!-- source: old -->\nold\n");
+    calls.save(data, call, { title: "Exam", context: "x", glossary: [], stage: "tech" });
+    assert.ok(!fs.existsSync(path.join(call, "brief.md")), "changing the stage drops the stale brief");
+  } finally {
+    fs.rmSync(data, { recursive: true, force: true });
+  }
+});
+
 test("a call starts when first opened, not when created", async () => {
   const data = fs.mkdtempSync(path.join(os.tmpdir(), "suflyor-started-"));
   try {

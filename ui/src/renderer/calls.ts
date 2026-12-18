@@ -1,4 +1,4 @@
-import type { CallInfo, CallsTree, NodeData, NodeKind } from "../shared/protocol";
+import type { CallInfo, CallMode, CallsTree, NodeData, NodeKind } from "../shared/protocol";
 import { $, api, askConfirm, el, guardPopups } from "./common";
 import { render as md } from "./md";
 
@@ -16,7 +16,7 @@ const summarizing = new Set<string>();
 /** Saves the form on show (set by renderPane). */
 let saveForm: () => Promise<void> = async () => {};
 /** The form's values as typed, for a re-render that must keep unsaved edits. */
-let typed: (() => Pick<NodeData, "title" | "context" | "glossary" | "stage" | "isolated">) | null = null;
+let typed: (() => Pick<NodeData, "title" | "context" | "glossary" | "stage" | "mode" | "isolated">) | null = null;
 
 /** The interview stages of a call (meta.json `stage`), as the select offers them. */
 const STAGE_LABEL: [string, string][] = [
@@ -25,6 +25,12 @@ const STAGE_LABEL: [string, string][] = [
   ["tech", "Техническое"],
   ["system_design", "System design"],
   ["final", "Финальное"],
+];
+
+/** Call modes (meta.json `mode`): exam answers from subject materials and is always isolated. */
+const MODE_LABEL: [CallMode, string][] = [
+  ["interview", "Интервью"],
+  ["exam", "Экзамен / тест"],
 ];
 
 const KIND_NOTE: Record<NodeKind, string> = {
@@ -132,6 +138,14 @@ function button(text: string, cls: string, onclick: () => unknown): HTMLButtonEl
   return b;
 }
 
+/** The mode select and its reader (`undefined` for non-call nodes). */
+function modeSelect(n: NodeData): [HTMLSelectElement, () => CallMode | undefined] {
+  const s = el("select", "select");
+  const current = n.mode ?? "interview";
+  s.append(...MODE_LABEL.map(([v, label]) => Object.assign(el("option", "", label), { value: v, selected: v === current })));
+  return [s, () => (n.kind === "call" ? (s.value === "exam" ? "exam" : "interview") : undefined)];
+}
+
 /** The stage select and its reader (`undefined` for non-call nodes). */
 function stageSelect(n: NodeData): [HTMLSelectElement, () => string | undefined] {
   const s = el("select", "select");
@@ -139,31 +153,32 @@ function stageSelect(n: NodeData): [HTMLSelectElement, () => string | undefined]
   return [s, () => (n.kind === "call" ? s.value : undefined)];
 }
 
-/** The isolated-call switch and its reader (`undefined` for non-call nodes). */
-function isolatedSwitch(n: NodeData, changed: () => void): [HTMLButtonElement, () => boolean | undefined] {
+/** The isolated-call switch, its reader, setter and disabled state (`undefined` for non-call nodes). */
+function isolatedSwitch(n: NodeData, changed: () => void) {
   const b = el("button", { type: "button", className: "switch", textContent: n.isolated ? "Вкл." : "Выкл." });
   b.setAttribute("role", "switch");
   b.setAttribute("aria-checked", String(n.isolated === true));
   b.onclick = () => {
+    if (b.disabled) return;
     const on = b.getAttribute("aria-checked") !== "true";
     b.setAttribute("aria-checked", String(on));
     b.textContent = on ? "Вкл." : "Выкл.";
     changed();
   };
-  return [b, () => (n.kind === "call" ? b.getAttribute("aria-checked") === "true" : undefined)];
+  const set = (on: boolean) => {
+    b.setAttribute("aria-checked", String(on));
+    b.textContent = on ? "Вкл." : "Выкл.";
+  };
+  const disable = (off: boolean) => {
+    b.disabled = off;
+  };
+  return [b, () => (n.kind === "call" ? b.getAttribute("aria-checked") === "true" : undefined), set, disable] as const;
 }
 
-function renderPane(n: NodeData): void {
-  const head = el("header", "pane-head");
-  const h = el("h2", "", n.title);
-  const kindBase = n.kind === "profile" ? "Для всех звонков" : n.kind === "folder" ? "Папка" : n.started ? `Звонок от ${new Date(n.started).toLocaleString("ru-RU", { dateStyle: "long", timeStyle: "short" })}` : "Звонок";
-  const kindText = (isolated = n.isolated === true) => kindBase + (n.kind === "call" && isolated ? " · изолированный" : "");
-  const kindEl = el("p", "kind", kindText());
-  head.append(kindEl, h, el("p", "hint", KIND_NOTE[n.kind]));
-
+/** Start/stop/summary actions and the call tools of the pane head. */
+function paneActions(n: NodeData, isLive: boolean): [HTMLDivElement, HTMLDivElement] {
   const actions = el("div", "pane-actions");
   const tools = el("div", "pane-tools");
-  const isLive = n.kind === "call" && live?.dir === n.dir;
   if (n.kind === "call") {
     if (isLive) {
       actions.append(
@@ -203,6 +218,20 @@ function renderPane(n: NodeData): void {
   } else {
     tools.append(button("Предпросмотр контекста", "tool", () => preview(n)));
   }
+  return [actions, tools];
+}
+
+function renderPane(n: NodeData): void {
+  const head = el("header", "pane-head");
+  const h = el("h2", "", n.title);
+  const kindBase = n.kind === "profile" ? "Для всех звонков" : n.kind === "folder" ? "Папка" : n.started ? `Звонок от ${new Date(n.started).toLocaleString("ru-RU", { dateStyle: "long", timeStyle: "short" })}` : "Звонок";
+  const kindText = (mode = n.mode ?? "interview", isolated = n.isolated === true) =>
+    kindBase + (n.kind === "call" ? (mode === "exam" ? " · экзамен · изолированный" : isolated ? " · изолированный" : "") : "");
+  const kindEl = el("p", "kind", kindText());
+  head.append(kindEl, h, el("p", "hint", KIND_NOTE[n.kind]));
+
+  const isLive = n.kind === "call" && live?.dir === n.dir;
+  const [actions, tools] = paneActions(n, isLive);
   head.append(...[actions, tools].filter((x) => x.childElementCount));
 
   const form = el("form", "node-form");
@@ -210,17 +239,49 @@ function renderPane(n: NodeData): void {
   const title = Object.assign(el("input", "input"), { type: "text", value: n.title, required: true });
   const notes = Object.assign(el("textarea", "textarea notes"), { value: n.context, rows: 9 });
   const glossary = Object.assign(el("textarea", "textarea"), { value: n.glossary.join("\n"), rows: 4 });
+  const [mode, modeValue] = modeSelect(n);
   const [stage, stageValue] = stageSelect(n);
-  const [isolated, isolatedValue] = isolatedSwitch(n, () => {
+  const [isolated, isolatedValue, setIsolated, disableIsolation] = isolatedSwitch(n, () => {
     dirty = true;
     setState("pending", "Есть несохранённые изменения");
   });
-  typed = () => ({ title: title.value, context: notes.value, glossary: glossary.value.split("\n"), stage: stageValue(), isolated: isolatedValue() });
+  let wasExam = (n.mode ?? "interview") === "exam";
+  let interviewIsolation = !wasExam && n.isolated === true;
+  const syncMode = (initial = false) => {
+    const exam = modeValue() === "exam";
+    if (!initial) {
+      if (exam === wasExam) return;
+      if (exam) {
+        interviewIsolation = isolatedValue() === true;
+        setIsolated(true);
+      } else {
+        setIsolated(interviewIsolation);
+      }
+      wasExam = exam;
+      dirty = true;
+      setState("pending", "Есть несохранённые изменения");
+    } else if (exam) {
+      setIsolated(true);
+    }
+    disableIsolation(exam);
+    stage.disabled = exam;
+  };
+  mode.onchange = () => syncMode();
+  if (n.kind === "call") syncMode(true);
+  typed = () => ({
+    title: title.value,
+    context: notes.value,
+    glossary: glossary.value.split("\n"),
+    stage: stageValue(),
+    mode: modeValue(),
+    isolated: isolatedValue(),
+  });
   if (n.kind !== "profile") form.append(field("Название", title));
   if (n.kind === "call") {
     form.append(
-      field("Этап", stage, "Подсказки делают акцент этапа: HR — мотивация и условия, техническое — точность и компромиссы."),
-      field("Изолированный звонок", isolated, "Только этот звонок и папка проекта: «Обо мне», прошлые звонки и глобальный глоссарий не подключаются."),
+      field("Режим", mode, "Экзамен отвечает строго по материалам звонка и папки и всегда изолирован: «Обо мне» и прошлые звонки не подключаются."),
+      field("Этап", stage, "Только для интервью. Подсказки делают акцент этапа: HR — мотивация и условия, техническое — точность и компромиссы."),
+      field("Изолированный звонок", isolated, "Только этот звонок и папка проекта: «Обо мне», прошлые звонки и глобальный глоссарий не подключаются. В экзамене включён всегда."),
     );
   }
   form.append(
@@ -233,26 +294,38 @@ function renderPane(n: NodeData): void {
     setState("pending", "Есть несохранённые изменения");
   });
   saveForm = async () => {
-    const iso = isolatedValue();
-    const changed = n.kind === "call" && (iso === true) !== (n.isolated === true);
-    await api.calls.save(n.dir, { title: title.value, context: notes.value, glossary: glossary.value.split("\n"), stage: stageValue(), isolated: iso });
+    const nextMode = modeValue() ?? "interview";
+    const iso = n.kind === "call" && (nextMode === "exam" || isolatedValue() === true);
+    const prevMode = n.mode ?? "interview";
+    const prevIso = n.kind === "call" && (prevMode === "exam" || n.isolated === true);
+    const changed = n.kind === "call" && (nextMode !== prevMode || iso !== prevIso);
+    await api.calls.save(n.dir, {
+      title: title.value,
+      context: notes.value,
+      glossary: glossary.value.split("\n"),
+      stage: stageValue(),
+      mode: modeValue(),
+      isolated: n.kind === "call" ? iso : undefined,
+    });
     dirty = false;
     n.title = n.kind === "profile" ? n.title : title.value.trim() || n.title;
     n.context = notes.value;
-    n.isolated = iso === true;
+    n.mode = n.kind === "call" ? nextMode : undefined;
+    n.isolated = n.kind === "call" ? iso : undefined;
     if (changed) n.brief = undefined;
     // The pane may have been re-rendered from a temporary copy on a live event: keep `current` in sync
     // so the next save or re-render does not revert the switch/notes.
     if (current?.dir === n.dir) {
       current.title = n.title;
       current.context = n.context;
+      current.mode = n.mode;
       current.isolated = n.isolated;
       if (changed) current.brief = undefined;
     }
     h.textContent = n.title;
-    kindEl.textContent = kindText(n.isolated);
+    kindEl.textContent = kindText(nextMode, iso);
     await loadTree();
-    // Toggling isolation invalidates the brief: show the call without the stale one.
+    // Toggling isolation or mode invalidates the brief: show the call without the stale one.
     if (changed && current?.dir === n.dir) await select(n.dir);
     setState("done", live?.dir || n.kind === "profile" ? "Сохранено. Контекст обновлён." : "Сохранено.");
   };
