@@ -69,7 +69,7 @@ body.through .through-note { display: inline; }
 /* Ask about this block: in its header, shown on hover or keyboard focus. */
 .bh .ask { margin-left: auto; min-height: 28px; opacity: 0; pointer-events: none; transition: opacity var(--motion-state) var(--ease-out); }
 /* The newest block of theirs keeps its «Спросить» in sight; earlier ones show it on hover. */
-.block.them:hover .ask, .bh .ask:focus-visible, .block.them:not(:has(~ .block.them)) .ask { opacity: 1; pointer-events: auto; }
+.block.them:hover .ask, .bh .ask:focus-visible, .block.them:not(:has(~ .block.them)) .ask, .block.me:hover .ask { opacity: 1; pointer-events: auto; }
 
 /* Who is talking now: a fixed slot under the list, so the list itself never jumps. */
 #live { display: flex; align-items: center; gap: var(--space-xs); min-height: 20px; margin: calc(-1 * var(--space-2xs)) 0; color: var(--color-muted); font-size: var(--text-xs); opacity: 0; transition: opacity var(--dur-short) var(--ease-out); }
@@ -86,6 +86,14 @@ body.through .through-note { display: inline; }
 }
 .pill:hover { background: var(--color-paper-3); }
 .pill:focus-visible { outline: 2px solid var(--color-focus); outline-offset: 2px; transition: none; }
+
+/* The selection chip: answers just the picked part of a "them" block. Fixed to the viewport near
+    the selection, shown on mouseup with a non-collapsed selection inside one "them" block. */
+.pick-chip { position: fixed; z-index: 20; min-height: 30px; padding: 0 var(--space-sm); border: 0; border-radius: var(--radius-inner); background: var(--color-accent-2); color: var(--color-paper); font: 500 var(--text-xs)/1 var(--font-body); cursor: pointer; box-shadow: var(--shadow-card); }
+.pick-chip:hover { filter: brightness(1.08); }
+.pick-chip:focus-visible { outline: 2px solid var(--color-focus); outline-offset: 2px; }
+.pick-chip[hidden] { display: none; }
+
 
 /* The owed question: the open item that closes the list, marked in the other side's colour, with its one action. */
 .owed {

@@ -50,13 +50,11 @@ function newBlock(speaker: Speaker, t: number): HTMLElement {
   const b = el("div", `block ${speaker}`);
   const head = el("div", "bh");
   head.append(el("span", "who", WHO[speaker]), el("span", "time num", clock.format(t)));
-  if (speaker === "them") {
-    const ask = el("button", "ask btn-ghost small", "Спросить");
-    ask.type = "button";
-    ask.title = "Спросить: подсказка на эту реплику";
-    ask.onclick = () => askBlock(b);
-    head.append(ask);
-  }
+  const ask = el("button", "ask btn-ghost small", speaker === "them" ? "Спросить" : "Ответить");
+  ask.type = "button";
+  ask.title = speaker === "them" ? "Спросить: подсказка на эту реплику" : "Ответить на свою реплику — подсказка на неё";
+  ask.onclick = () => askBlock(b);
+  head.append(ask);
   b.append(head, el("p", "text"));
   list.append(b);
   const blocks = list.querySelectorAll<HTMLElement>(".block");
@@ -115,7 +113,8 @@ function onFinal(speaker: Speaker, t: number, text: string, question: boolean): 
   setText(g, text, "");
   if (g.dataset.asked && question && !g.querySelector(".icon")) g.append(icon("check"));
   scrolled();
-  if (question && !g.dataset.asked) owe(g, text);
+  // The owed strip is the other side's caught question; the user's own question is only lit up.
+  if (question && speaker === "them" && !g.dataset.asked) owe(g, text);
   else if (speaker === "me") hideOwed(); // the user answered it themselves
 }
 
@@ -205,6 +204,66 @@ $("btn-owed").onclick = () => {
   hideOwed();
   api.send({ cmd: "ask", screenshot: false, question: g.textContent!.trim() });
 };
+
+// ---------- the selection chip: answer just the picked part of the other side's replica ----------
+
+const chip = $<HTMLButtonElement>("pick-chip");
+let chipRange: Range | null = null;
+
+/** The block the selection spans, when it is one "them" block: a fragment of our own speech needs
+    no hint, and two blocks are two questions — the block button handles those. */
+function pickedBlock(r: Range): HTMLElement | null {
+  const at = (n: Node): Element | null => (n instanceof Element ? n : n.parentElement)?.closest(".block") ?? null;
+  const a = at(r.startContainer);
+  const b = at(r.endContainer);
+  return a && a === b && a.classList.contains("them") ? (a as HTMLElement) : null;
+}
+
+function hideChip(): void {
+  chip.hidden = true;
+  chipRange = null;
+}
+
+list.addEventListener("mouseup", () => {
+  const sel = window.getSelection();
+  if (!sel || sel.isCollapsed || !sel.rangeCount) return hideChip();
+  const r = sel.getRangeAt(0);
+  const b = pickedBlock(r);
+  if (!b) return hideChip();
+  // Only segments carry the question; the header and the translation line do not.
+  if (!b.querySelector(".seg")?.textContent?.trim()) return hideChip();
+  chipRange = r.cloneRange();
+  const rect = r.getBoundingClientRect();
+  chip.hidden = false;
+  // Fixed to the viewport: straight from the range's rect, no offset-parent math.
+  chip.style.left = `${Math.max(8, Math.min(rect.left, window.innerWidth - chip.offsetWidth - 8))}px`;
+  chip.style.top = `${rect.bottom + 6 + chip.offsetHeight > window.innerHeight ? rect.top - chip.offsetHeight - 6 : rect.bottom + 6}px`;
+});
+
+chip.onclick = () => {
+  const b = chipRange && pickedBlock(chipRange);
+  if (!b) return hideChip();
+  // Only the segments the selection actually covers: a fragment question must not
+  // check-mark or silence a later question in the same block.
+  const picked = [...b.querySelectorAll<HTMLElement>(".seg")].filter((g) => chipRange!.intersectsNode(g));
+  // Built from the segments, not the raw selection: a triple-click grabs the header too.
+  const text = picked.map((g) => g.textContent!.trim()).join(" ").trim();
+  if (!text) return hideChip();
+  picked.forEach(setAsked);
+  hideOwed();
+  hideChip();
+  window.getSelection()?.removeAllRanges();
+  api.send({ cmd: "ask", screenshot: false, question: text });
+};
+
+list.addEventListener("scroll", hideChip);
+// A click anywhere else (toolbar, header) must not leave a stale chip behind.
+document.addEventListener("mousedown", (e) => {
+  if (!chip.contains(e.target as Node)) hideChip();
+});
+document.addEventListener("keydown", (e) => {
+  if (e.key === "Escape") hideChip();
+});
 
 function clearRows(): void {
   for (const b of list.querySelectorAll(".block")) b.remove();
