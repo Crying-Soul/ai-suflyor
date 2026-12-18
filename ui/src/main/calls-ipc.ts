@@ -130,6 +130,7 @@ export function registerCallsIpc(deps: CallsDeps): void {
   });
   ipcMain.handle("calls:remove", (_e, dir: string) => removeNode(dir));
   ipcMain.handle("calls:preview", async (_e, dir: string | null) => {
+    if (dir !== null && calls.kindOf(d.dataDir(), dir) !== "call") throw new Error("предпросмотр доступен только для звонка");
     const { stdout, stderr } = await d.runCore(["print-context", ...(dir ? [dir] : []), ...coreArgs()], 120_000);
     return `${stderr.trim()}\n\n${stdout.trim()}`;
   });

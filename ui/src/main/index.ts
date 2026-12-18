@@ -266,6 +266,16 @@ app.whenReady().then(async () => {
   }
   ipcMain.on("core-cmd", (_e, cmd: Command) => {
     if (cmd.cmd === "open_call") return openCall(cmd.dir);
+    if (cmd.cmd === "summarize") {
+      // kindOf throws for a dir outside the tree; a throw here would hit the fatal handler.
+      let call = false;
+      try {
+        call = !!dataDir && kindOf(dataDir, cmd.dir) === "call";
+      } catch {
+        // not under dataDir: not a call
+      }
+      if (!call) return;
+    }
     core.send(cmd);
     if (cmd.cmd === "clear") emit({ ev: "cleared" });
   });
