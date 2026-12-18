@@ -81,6 +81,16 @@ feedback?: number, } | { "ev": "answer_retry", id: number, attempt: number, max:
  */
 kind?: ErrorKind, } | { "ev": "screenshot", turn: number, width: number, height: number, thumb: string, } | { "ev": "translation", ts: Array<number>, text: string, } | { "ev": "call", dir?: string, title: string, folder: string, tokens: number, parts: Array<ContextPart>, warnings: Array<string>, } | { "ev": "summary", dir: string, ok: boolean, error?: string, };
 
+/**
+ * Where glossary terms come from; a term shows in the first layer that declares it.
+ */
+export type GlossaryLayer = "call" | "folder" | "profile" | "config" | "auto";
+
+/**
+ * Glossary terms grouped by layer, highest priority first.
+ */
+export type GlossaryPart = { layer: GlossaryLayer, terms: Array<string>, };
+
 export type Speaker = "me" | "them";
 
 export type Status = { me: CaptureStatus, them: CaptureStatus, stt: SttState, auto: boolean, model: string, answer_mode: AnswerMode, translate: boolean, mute_me: boolean, mute_them: boolean, busy: boolean, recording_dir?: string, };

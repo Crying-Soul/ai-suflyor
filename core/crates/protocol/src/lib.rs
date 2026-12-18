@@ -134,6 +134,31 @@ pub struct ContextPart {
     pub truncated: bool,
 }
 
+/// Where glossary terms come from; a term shows in the first layer that declares it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, TS)]
+#[ts(export, export_to = "protocol.ts")]
+#[serde(rename_all = "snake_case")]
+pub enum GlossaryLayer {
+    /// The open call's own meta glossary.
+    Call,
+    /// The call's folder.
+    Folder,
+    /// The profile.
+    Profile,
+    /// The config's base glossary.
+    Config,
+    /// Mined from the loaded notes and documents.
+    Auto,
+}
+
+/// Glossary terms grouped by layer, highest priority first.
+#[derive(Debug, Clone, Serialize, TS)]
+#[ts(export, export_to = "protocol.ts")]
+pub struct GlossaryPart {
+    pub layer: GlossaryLayer,
+    pub terms: Vec<String>,
+}
+
 #[derive(Debug, Clone, Serialize, Default, TS)]
 #[ts(export, export_to = "protocol.ts")]
 #[serde(rename_all = "lowercase")]

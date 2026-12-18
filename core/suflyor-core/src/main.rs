@@ -165,6 +165,10 @@ enum Cmd {
     PrintContext {
         call_dir: Option<PathBuf>,
     },
+    /// The assembled glossary grouped by layer (call, folder, profile, config, auto) as JSON.
+    Glossary {
+        call_dir: Option<PathBuf>,
+    },
     /// «Подготовить»: build the call's brief.md now, whatever the context size, and print it.
     Brief {
         call_dir: PathBuf,
@@ -341,6 +345,15 @@ fn main() -> Result<()> {
             for w in &a.warnings {
                 eprintln!("{w}");
             }
+        }
+        Cmd::Glossary { call_dir } => {
+            let cfg = cfg()?;
+            let dir = call_dir.as_deref();
+            if let Some(d) = dir.filter(|d| !d.is_dir()) {
+                anyhow::bail!("no call directory {}", d.display());
+            }
+            let a = context::assemble(&cfg.profile_dir(), dir, &cfg.user_context, &cfg.glossary);
+            println!("{}", serde_json::to_string(&a.glossary_parts)?);
         }
         Cmd::Brief { call_dir } => {
             let cfg = cfg()?;

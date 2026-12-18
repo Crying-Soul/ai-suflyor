@@ -235,6 +235,8 @@ pub struct Assembled {
     /// The files as retrieval chunks (`rag`): searched per question when the brief stands in.
     pub corpus: Vec<rag::Chunk>,
     pub glossary: Vec<String>,
+    /// The same terms grouped by layer, highest priority first; a term is in one layer only.
+    pub glossary_parts: Vec<protocol::GlossaryPart>,
     pub parts: Vec<Part>,
     pub warnings: Vec<String>,
     /// Documents that did not fit in the system prompt at all (reported as one warning).
@@ -462,7 +464,8 @@ pub fn assemble(profile_dir: &Path, call: Option<&Path>, fallback_about: &str, b
             a.corpus.extend(rag::chunk("profile", name, text));
         }
     }
-    let mut glossaries = if isolated { Vec::new() } else { vec![profile.meta.glossary.clone()] };
+    let mut glossaries: Vec<(protocol::GlossaryLayer, Vec<String>)> =
+        if isolated { Vec::new() } else { vec![(protocol::GlossaryLayer::Profile, profile.meta.glossary.clone())] };
 
     if let Some(node) = &call_node {
         feed_node(&mut fp, "call", node);
@@ -478,7 +481,7 @@ pub fn assemble(profile_dir: &Path, call: Option<&Path>, fallback_about: &str, b
                 a.push("Прошлые звонки".into(), "previous_calls", "", &body);
                 a.push_body("previous_calls", "", &body, false);
             }
-            glossaries.insert(0, f.meta.glossary.clone());
+            glossaries.insert(0, (protocol::GlossaryLayer::Folder, f.meta.glossary.clone()));
         }
         let focus = mode_focus(mode, node.meta.stage.trim());
         let mut attrs = format!("title=\"{}\"", attr(&a.title));
@@ -488,7 +491,7 @@ pub fn assemble(profile_dir: &Path, call: Option<&Path>, fallback_about: &str, b
             attrs.push_str(&format!(" stage=\"{}\"", node.meta.stage.trim()));
         }
         a.push_node(node, "Звонок", "call", "this_call", &attrs, focus.as_deref());
-        glossaries.insert(0, node.meta.glossary.clone());
+        glossaries.insert(0, (protocol::GlossaryLayer::Call, node.meta.glossary.clone()));
     }
     fp.feed("isolated");
     fp.feed(if isolated { "1" } else { "0" });
@@ -507,7 +510,7 @@ pub fn assemble(profile_dir: &Path, call: Option<&Path>, fallback_about: &str, b
     }
     a.key = fp.hex();
     if !isolated {
-        glossaries.push(base_glossary.to_vec());
+        glossaries.push((protocol::GlossaryLayer::Config, base_glossary.to_vec()));
     }
     // Terms found in the loaded materials come after explicit glossaries: they add spelling
     // hints from headings, code and repeated names without user maintenance.
@@ -521,9 +524,24 @@ pub fn assemble(profile_dir: &Path, call: Option<&Path>, fallback_about: &str, b
     if let Some(n) = &call_node {
         materials.push(n);
     }
-    glossaries.push(auto_glossary(&materials));
-    a.glossary = merge_glossary(&glossaries);
+    glossaries.push((protocol::GlossaryLayer::Auto, auto_glossary(&materials)));
+    let lists: Vec<Vec<String>> = glossaries.iter().map(|(_, g)| g.clone()).collect();
+    a.glossary = merge_glossary(&lists);
+    a.glossary_parts = glossary_parts(&a.glossary, &glossaries);
     a
+}
+
+/// Terms grouped by the first layer that declares them; empty layers are left out.
+fn glossary_parts(merged: &[String], layers: &[(protocol::GlossaryLayer, Vec<String>)]) -> Vec<protocol::GlossaryPart> {
+    let mut out: Vec<protocol::GlossaryPart> = Vec::new();
+    for term in merged {
+        let layer = layers.iter().find(|(_, g)| g.iter().any(|t| t.to_lowercase() == term.to_lowercase())).map_or(protocol::GlossaryLayer::Auto, |(l, _)| *l);
+        match out.last_mut() {
+            Some(p) if p.layer == layer => p.terms.push(term.clone()),
+            _ => out.push(protocol::GlossaryPart { layer, terms: vec![term.clone()] }),
+        }
+    }
+    out
 }
 
 /// Highest priority first; case-insensitive dedupe; cut to what whisper's prompt can hold.
@@ -895,6 +913,32 @@ mod tests {
         assert!(a.corpus.iter().any(|c| c.name == "a/b/deep.md" && c.text == "глубокий текст"));
         assert!(a.corpus.iter().any(|c| c.name == "top.txt"));
         assert!(!a.corpus.iter().any(|c| c.name.contains(".text")), "the extraction cache is not a document");
+    }
+
+    #[test]
+    fn glossary_layers_show_where_terms_come_from() {
+        let root = tempfile::tempdir().unwrap();
+        let profile = root.path().join("profile");
+        write(&profile.join("context.md"), "Profile note. `AutoTerm` mention.\n");
+        write(&profile.join("meta.json"), r#"{"glossary":["ProfileTerm","Shared"]}"#);
+        let folder = root.path().join("folders/db");
+        write(&folder.join("context.md"), "Folder note.\n");
+        write(&folder.join("meta.json"), r#"{"title":"DB","glossary":["FolderTerm","Shared"]}"#);
+        let call = folder.join("calls/c1");
+        write(&call.join("context.md"), "Call note.\n");
+        write(&call.join("meta.json"), r#"{"title":"C","glossary":["CallTerm"]}"#);
+        write(&folder.join("files/a.md"), "PostgreSQL and Q2.\n");
+        write(&call.join("files/b.md"), "Kafka.\n");
+        let a = assemble(&profile, Some(&call), "", &["ConfigTerm".into()]);
+        let part = |l: protocol::GlossaryLayer| match a.glossary_parts.iter().find(|p| p.layer == l) {
+            Some(p) => p.terms.as_slice(),
+            None => &[],
+        };
+        assert_eq!(part(protocol::GlossaryLayer::Call), ["CallTerm"]);
+        assert_eq!(part(protocol::GlossaryLayer::Folder), ["FolderTerm", "Shared"], "Shared: folder declares it before profile");
+        assert_eq!(part(protocol::GlossaryLayer::Profile), ["ProfileTerm"], "AutoTerm is mined, not declared: it lands in the auto layer");
+        assert_eq!(part(protocol::GlossaryLayer::Config), ["ConfigTerm"]);
+        assert_eq!(part(protocol::GlossaryLayer::Auto), ["AutoTerm", "PostgreSQL", "Q2"]);
     }
 
     #[test]
