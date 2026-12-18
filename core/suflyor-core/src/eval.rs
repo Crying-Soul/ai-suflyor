@@ -150,7 +150,7 @@ fn cyrillic_ratio(s: &str) -> f64 {
             cy += 1;
         }
     }
-    all > 0 && cy * 2 > all
+    if all == 0 { 0.0 } else { cy as f64 / all as f64 }
 }
 
 /// Runs of two or more digits ("120", "2019"); one digit is too common to mean a made-up fact.
