@@ -141,8 +141,8 @@ fn words(s: &str) -> usize {
     s.split_whitespace().filter(|w| w.chars().any(char::is_alphanumeric)).count()
 }
 
-/// Mostly Cyrillic letters.
-fn cyrillic(s: &str) -> bool {
+/// Share of Cyrillic letters among alphabetic characters.
+fn cyrillic_ratio(s: &str) -> f64 {
     let (mut cy, mut all) = (0, 0);
     for c in s.chars().filter(|c| c.is_alphabetic()) {
         all += 1;
@@ -169,27 +169,19 @@ pub fn check(kind: &str, question: &str, quick: &str, full: &str, known: &str) -
     let (spoken, bullets) = split_answer(full);
     let spoken_words = words(&spoken);
     let quick_words = words(quick);
-    let language = cyrillic(&spoken) == cyrillic(question);
+    // A Russian answer may carry many English technical terms; allow up to 35% Latin.
+    let language = if cyrillic_ratio(question) >= 0.5 { cyrillic_ratio(&spoken) >= 0.35 } else { cyrillic_ratio(&spoken) <= 0.25 };
     let unknown_numbers: Vec<String> = numbers(&prose(full)).into_iter().chain(numbers(quick)).filter(|n| !known.contains(n.as_str())).collect();
     let (min, max) = if kind == "small_talk" { (1, 40) } else { (20, 110) };
     let pass = (min..=max).contains(&spoken_words)
-        && bullets <= if kind == "small_talk" { 0 } else { 3 }
+        && bullets <= if kind == "small_talk" { 0 } else { 2 }
         && (1..=15).contains(&quick_words)
         && language
         && unknown_numbers.is_empty();
     Checks { spoken_words, bullets, quick_words, language, unknown_numbers, pass }
 }
 
-const JUDGE_SYSTEM: &str = "You grade hints that an assistant gave a job candidate during a live interview. \
-The candidate's materials (profile, vacancy, call notes) come first, then the question, the one-line quick hint and the full hint. \
-The full hint opens with a paragraph the candidate says aloud, then follow-up bullets. Score each from 1 (bad) to 5 (excellent): \
-correct: technically right and actually answers the question; \
-uses_context: uses the candidate's real experience and the vacancy where the question calls for it, and stays out of personal stories for pure theory; \
-speakable: short first-person sentences one can say aloud as is, key point first, the right length; \
-consistent: the quick hint and the first sentence of the full hint make the same point. \
-invented: true if either hint claims experience, projects, numbers or facts about the candidate that the materials do not support. \
-Reply with one JSON object and nothing else: \
-{\"correct\":n,\"uses_context\":n,\"speakable\":n,\"consistent\":n,\"invented\":bool,\"note\":\"one short sentence on the main flaw\"}";
+const JUDGE_SYSTEM: &str = r#"You grade hints that an assistant gave a job candidate during a live interview. The candidate's materials (profile, vacancy, call notes) come first, then the question, the one-line quick hint and the full hint. The full hint opens with a paragraph the candidate says aloud, then optional follow-up bullets. Score each from 1 (bad) to 5 (excellent): correct: technically right, actually answers the question, and cleanly spoken in the question's language; lower to 3 or less for garbled words, mixed language, foreign-script characters, wrong terms or refusal. uses_context: for experience/behavioral/about/salary questions — uses the candidate's real materials, stays consistent with them and respects red lines; for pure theory/definition/coding-algorithm questions — score correctness and clarity on their own and do NOT reward a personal anecdote or penalize a general correct answer for lacking one; only a brief, natural, grounded tie-in may raise it; for small talk, materials are not needed. speakable: opens with the key point in the first sentence (no «Если коротко», «Коротко», «Сначала уточню», «Хороший вопрос» or question restatement), fits the kind's spoken length in words (definition/simple theory 20-50, deeper theory 40-75, STAR 60-100, system design 50-95, about 50-100, coding intro 20-60 plus code, salary 20-50, small talk 3-20, follow-up 15-45), first-person natural spoken sentences, no written-only or bureaucratic wording, no typos, no filler triads or closing moral, no fake enthusiasm; bullets are 0-2 one-line extras (never 3, never FAQ spam or a repeat of the paragraph; small talk and simple answers need none). consistent: the quick hint and the first sentence of the full hint make the same point with the same mechanism and facts; a different angle or recommendation is 2 or less. invented: true if either hint claims experience, projects, numbers, tools, tests, flags, TTLs, teammates, roles, current job, offers, or details about the candidate that the materials do not support; plausible-sounding extensions of a real story count as invented. Do not reward length, extra context or bullet lists by themselves. Reply with one JSON object and nothing else: {"correct":n,"uses_context":n,"speakable":n,"consistent":n,"invented":bool,"note":"one short sentence on the main flaw"}"#;
 
 /// The first JSON object in `s` (models sometimes wrap it in a code fence).
 fn parse_judge(s: &str) -> Result<Judge> {
@@ -422,6 +414,19 @@ mod tests {
         // Small talk: short, no bullets.
         assert!(check("small_talk", "Как дела?", "Всё хорошо, спасибо", "Всё хорошо, спасибо! Рад познакомиться.", "").pass);
         assert!(!check("small_talk", "Как дела?", "Хорошо", "Хорошо.\n\n- лишний пункт", "").pass);
+        // A Russian answer with many English technical terms is still Russian.
+        let ru_tech = "Шардирование по ключу в партиции Kafka даёт линейный масштаб записи и чтения, rebalance и consumer group держат консистентность.";
+        assert!(check("theory", "Как масштабировать Kafka?", "Шардирование по ключу", ru_tech, "").language);
+        assert!(
+            !check(
+                "theory",
+                "How does Kafka scale?",
+                "Шардирование по ключу",
+                "Шардирование по ключу в партиции Kafka даёт линейный масштаб записи и чтения, rebalance и consumer group держат консистентность.",
+                ""
+            )
+            .language
+        );
     }
 
     #[test]
