@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["crates/protocol", "crates/audio", "crates/vad", "crates/stt", "crates/textproc", "crates/rag", "crates/eot", "suflyor-core"]
+members = ["crates/protocol", "crates/audio", "crates/vad", "crates/stt", "crates/textproc", "crates/rag", "crates/eot", "crates/ortenv", "suflyor-core"]
 
 [workspace.package]
 edition = "2024"
@@ -26,6 +26,7 @@ stt = { path = "crates/stt" }
 textproc = { path = "crates/textproc" }
 rag = { path = "crates/rag" }
 eot = { path = "crates/eot" }
+ortenv = { path = "crates/ortenv" }
 
 [profile.release]
 opt-level = 3

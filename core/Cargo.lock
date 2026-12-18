@@ -619,6 +619,7 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "ort",
+ "ortenv",
  "rustfft",
 ]
 
@@ -1727,6 +1728,14 @@ dependencies = [
  "hmac-sha256",
  "lzma-rust2",
  "ureq",
+]
+
+[[package]]
+name = "ortenv"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "ort",
 ]
 
 [[package]]
@@ -3049,6 +3058,7 @@ dependencies = [
  "anyhow",
  "hound",
  "ort",
+ "ortenv",
  "tracing",
 ]
 

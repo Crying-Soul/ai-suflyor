@@ -1,0 +1,12 @@
+[package]
+name = "ortenv"
+version.workspace = true
+edition.workspace = true
+build = "../../build/ort.rs"
+
+[dependencies]
+anyhow.workspace = true
+ort = "2.0.0-rc.15"
+
+[lints]
+workspace = true

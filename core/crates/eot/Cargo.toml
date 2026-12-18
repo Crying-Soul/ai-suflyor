@@ -8,6 +8,7 @@ build = "../../build/ort.rs"
 ort = "2.0.0-rc.15"
 rustfft = "6.2.0"
 anyhow.workspace = true
+ortenv.workspace = true
 
 [lints]
 workspace = true

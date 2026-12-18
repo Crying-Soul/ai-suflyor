@@ -6,10 +6,8 @@ mod segmenter;
 pub use segmenter::{Segmenter, SegmenterConfig, Utterance, VadEvent};
 
 use std::path::Path;
-use std::sync::OnceLock;
 
 use anyhow::{Context, Result, anyhow};
-use ort::environment::Environment;
 use ort::session::Session;
 use ort::session::builder::GraphOptimizationLevel;
 use ort::value::Tensor;
@@ -21,16 +19,6 @@ pub const WINDOW: usize = 512;
 const CONTEXT: usize = 64;
 const STATE_LEN: usize = 2 * 128;
 
-/// The process-wide ONNX Runtime environment.
-fn env() -> Result<&'static Environment> {
-    static ENV: OnceLock<Environment> = OnceLock::new();
-    if let Some(e) = ENV.get() {
-        return Ok(e);
-    }
-    let e = ort::init().with_name("suflyor-core").build().map_err(|e| anyhow!("ort init: {e}"))?;
-    Ok(ENV.get_or_init(|| e))
-}
-
 pub struct Silero {
     session: Session,
     state: Vec<f32>,
@@ -41,7 +29,7 @@ pub struct Silero {
 impl Silero {
     pub fn new(model: &Path) -> Result<Silero> {
         let e = |e: ort::Error<ort::session::builder::SessionBuilder>| anyhow!("ort session builder: {e}");
-        let session = Session::builder(env()?)?
+        let session = Session::builder(ortenv::env()?)?
             .with_optimization_level(GraphOptimizationLevel::Level3)
             .map_err(e)?
             .with_intra_threads(1)

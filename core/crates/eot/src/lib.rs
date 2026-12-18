@@ -4,7 +4,6 @@
 
 pub mod mel;
 
-use anyhow::Context;
 use ort::session::Session;
 use ort::value::Value;
 
@@ -15,8 +14,7 @@ pub struct Eot {
 
 impl Eot {
     pub fn load(model_path: &std::path::Path) -> anyhow::Result<Eot> {
-        let env = ort::init().build().context("init ONNX environment")?;
-        let session = Session::builder(&env)?.commit_from_file(model_path)?;
+        let session = Session::builder(ortenv::env()?)?.commit_from_file(model_path)?;
         Ok(Eot { session })
     }
 

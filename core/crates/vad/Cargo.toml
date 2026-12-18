@@ -8,6 +8,7 @@ build = "../../build/ort.rs"
 anyhow.workspace = true
 tracing.workspace = true
 ort = { version = "2.0.0-rc.15" }
+ortenv.workspace = true
 
 [dev-dependencies]
 hound.workspace = true

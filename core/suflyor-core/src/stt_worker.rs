@@ -771,6 +771,23 @@ mod tests {
     }
 
     #[test]
+    fn vad_and_eot_share_one_ort_environment() {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+        let vad_model = root.join("models/silero_vad.onnx");
+        let eot_model = root.join("eot/smart-turn-v3.2-cpu.onnx");
+        if !vad_model.exists() || !eot_model.exists() {
+            return;
+        }
+        // Production starts the EOT load first; both sessions must share one ORT environment.
+        let mut eot = eot::Eot::load(&eot_model).expect("eot load");
+        let mut vad = vad::Silero::new(&vad_model).expect("vad loads beside eot");
+        let p = vad.prob(&[0.0; vad::WINDOW]).expect("vad prob");
+        assert!((0.0..=1.0).contains(&p));
+        let q = eot.prob(&[0.0; 16_000]).expect("eot prob");
+        assert!((0.0..=1.0).contains(&q));
+    }
+
+    #[test]
     fn echo_of_their_recent_speech_or_live_partial() {
         let (shared, _rx) = Shared::for_test();
         let them = |t_ms: u64, text: &str| crate::FinalSegment { speaker: Speaker::Them, t_ms, end_ms: t_ms + 1000, text: text.into() };
