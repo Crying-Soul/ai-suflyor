@@ -20,7 +20,12 @@ weak points or gaps against the requirements in the materials, and how to presen
 (the closest real experience, or how they would learn it); \
 likely questions with the best answer the materials support, each answer two or three sentences the user can say aloud. \
 Make the likely questions the last section and put the line <!-- prepared --> right before its heading. \
-Keep exact numbers, names and versions. Never add facts that are not in the materials. No preamble.";
+Keep exact numbers, thresholds, dates, names and versions, and requirement and artifact ids verbatim \
+(PAY-xx, BKG-xx, SYS-xx, REL-xx, IDEF0 arrows like M5, I1, O2): a lost id or number loses the answer. \
+If the materials define a notation or identifier dictionary (what C1, I1, M1, O2, Ц1 mean in this project's diagrams), keep that mapping verbatim. \
+Never add facts that are not in the materials. \
+If the materials describe an exam (<this_call mode=\"exam\"> or exam notes), skip STAR stories, salary and company fit: \
+build the key definitions, facts, formulas and classifications of the subject, then likely exam questions with short correct answers. No preamble.";
 
 /// Marks the likely-questions section, the last one of a brief.
 const PREPARED: &str = "<!-- prepared -->";
@@ -46,8 +51,11 @@ pub fn key(context: &str) -> String {
     format!("{h:016x}")
 }
 
+/// Bumped when SYSTEM changes enough that stored briefs must rebuild: the old header stops matching.
+const VERSION: u32 = 3;
+
 fn header(key: &str) -> String {
-    format!("<!-- source: {key} -->")
+    format!("<!-- source: {key} v{VERSION} -->")
 }
 
 /// The stored brief, if it was made from this very context.

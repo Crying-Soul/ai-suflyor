@@ -29,8 +29,46 @@ pub struct Meta {
     pub glossary: Vec<String>,
     /// Interview stage of a call: hr, tech, system_design, final (empty: not set).
     pub stage: String,
+    /// Call mode: empty or "interview", or "exam". Exams are always isolated.
+    pub mode: String,
     /// Isolated call: only this call and its folder; no profile, earlier calls or base glossary.
     pub isolated: bool,
+}
+
+/// How the call is used. Kept as a string in `meta.json` so an unknown value means interview.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CallMode {
+    Interview,
+    Exam,
+}
+
+impl CallMode {
+    pub fn parse(s: &str) -> Self {
+        if s.trim().eq_ignore_ascii_case("exam") { Self::Exam } else { Self::Interview }
+    }
+
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Interview => "interview",
+            Self::Exam => "exam",
+        }
+    }
+}
+
+impl Meta {
+    pub fn call_mode(&self) -> CallMode {
+        CallMode::parse(&self.mode)
+    }
+}
+
+/// Exam mode is intrinsic: only the exam call and its subject folder, never the profile.
+fn mode_focus(mode: CallMode, stage: &str) -> Option<String> {
+    match mode {
+        CallMode::Exam => Some(
+            "Exam / online test: the other side is an examiner or a test. Answer only the graded question from this call and its folder materials; no personal experience, motivation or salary unless asked directly.".into(),
+        ),
+        CallMode::Interview => stage_focus(stage).map(str::to_string),
+    }
 }
 
 /// What the answers should stress at each interview stage (`Meta::stage`).
@@ -233,6 +271,7 @@ fn feed_node(fp: &mut Fingerprint, tag: &str, node: &Node) {
     fp.feed(tag);
     fp.feed(&node.title());
     fp.feed(&node.meta.stage);
+    fp.feed(node.meta.call_mode().as_str());
     for g in &node.meta.glossary {
         fp.feed(g);
     }
@@ -392,7 +431,8 @@ pub fn assemble(profile_dir: &Path, call: Option<&Path>, fallback_about: &str, b
     let profile = Node::load(profile_dir);
     let call_node = call.map(Node::load);
     let folder_node = call.and_then(folder_of).map(Node::load);
-    let isolated = call_node.as_ref().is_some_and(|n| n.meta.isolated);
+    let mode = call_node.as_ref().map_or(CallMode::Interview, |n| n.meta.call_mode());
+    let isolated = mode == CallMode::Exam || call_node.as_ref().is_some_and(|n| n.meta.isolated);
     let prev = if isolated { Vec::new() } else { call.map_or_default(previous_summaries) };
     let about = if isolated {
         ""
@@ -407,8 +447,8 @@ pub fn assemble(profile_dir: &Path, call: Option<&Path>, fallback_about: &str, b
         reserve = reserve.saturating_add(note_slots(&node_notes(f, None)));
     }
     if let Some(n) = &call_node {
-        let lead = stage_focus(n.meta.stage.trim());
-        reserve = reserve.saturating_add(note_slots(&node_notes(n, lead)));
+        let lead = mode_focus(mode, n.meta.stage.trim());
+        reserve = reserve.saturating_add(note_slots(&node_notes(n, lead.as_deref())));
     }
     a.reserve = reserve.min(TOTAL_TOKENS);
     a.body_reserve = a.reserve;
@@ -440,16 +480,20 @@ pub fn assemble(profile_dir: &Path, call: Option<&Path>, fallback_about: &str, b
             }
             glossaries.insert(0, f.meta.glossary.clone());
         }
-        let focus = stage_focus(node.meta.stage.trim());
+        let focus = mode_focus(mode, node.meta.stage.trim());
         let mut attrs = format!("title=\"{}\"", attr(&a.title));
-        if focus.is_some() {
+        if mode == CallMode::Exam {
+            attrs.push_str(" mode=\"exam\"");
+        } else if focus.is_some() {
             attrs.push_str(&format!(" stage=\"{}\"", node.meta.stage.trim()));
         }
-        a.push_node(node, "Звонок", "call", "this_call", &attrs, focus);
+        a.push_node(node, "Звонок", "call", "this_call", &attrs, focus.as_deref());
         glossaries.insert(0, node.meta.glossary.clone());
     }
     fp.feed("isolated");
     fp.feed(if isolated { "1" } else { "0" });
+    fp.feed("mode");
+    fp.feed(mode.as_str());
     if !isolated {
         fp.feed("about");
         fp.feed(fallback_about);
@@ -465,6 +509,19 @@ pub fn assemble(profile_dir: &Path, call: Option<&Path>, fallback_about: &str, b
     if !isolated {
         glossaries.push(base_glossary.to_vec());
     }
+    // Terms found in the loaded materials come after explicit glossaries: they add spelling
+    // hints from headings, code and repeated names without user maintenance.
+    let mut materials: Vec<&Node> = Vec::new();
+    if !isolated {
+        materials.push(&profile);
+    }
+    if let Some(f) = &folder_node {
+        materials.push(f);
+    }
+    if let Some(n) = &call_node {
+        materials.push(n);
+    }
+    glossaries.push(auto_glossary(&materials));
     a.glossary = merge_glossary(&glossaries);
     a
 }
@@ -479,12 +536,191 @@ fn merge_glossary(lists: &[Vec<String>]) -> Vec<String> {
         }
         let chars = term.chars().count() + 2;
         if len + chars > GLOSSARY_CHARS {
-            break;
+            continue;
         }
         len += chars;
         out.push(term.to_string());
     }
     out
+}
+
+/// Common English words and template headings that are not glossary terms.
+const GLOSSARY_STOP: &[&str] = &[
+    "the",
+    "this",
+    "that",
+    "what",
+    "how",
+    "why",
+    "when",
+    "where",
+    "which",
+    "who",
+    "you",
+    "your",
+    "our",
+    "we",
+    "they",
+    "and",
+    "but",
+    "for",
+    "with",
+    "from",
+    "have",
+    "has",
+    "was",
+    "were",
+    "will",
+    "would",
+    "can",
+    "could",
+    "should",
+    "about",
+    "into",
+    "over",
+    "under",
+    "also",
+    "only",
+    "just",
+    "more",
+    "most",
+    "some",
+    "any",
+    "all",
+    "not",
+    "yes",
+    "if",
+    "or",
+    "in",
+    "on",
+    "at",
+    "to",
+    "of",
+    "is",
+    "are",
+    "be",
+    "do",
+    "does",
+    "did",
+    "it",
+    "its",
+    "as",
+    "by",
+    "an",
+    "опыт",
+    "стек",
+    "компания",
+    "вакансия",
+    "люди",
+    "цели",
+    "интервьюер",
+    "заметки",
+    "вопросы",
+    "ответы",
+    "итог",
+    "темы",
+    "пример",
+];
+
+fn trim_term(s: &str) -> &str {
+    let t = s.trim().trim_matches(|c: char| !c.is_alphanumeric() && !matches!(c, '+' | '#' | '/' | '.' | '-' | '_'));
+    t.trim_end_matches(['.', '/', '-', '_'])
+}
+
+fn tech_token(w: &str) -> bool {
+    w.chars().skip(1).any(|c| c.is_ascii_uppercase()) || w.chars().any(|c| c.is_ascii_digit()) || w.chars().any(|c| matches!(c, '+' | '#' | '/' | '.' | '_'))
+}
+
+fn glossary_ok(term: &str, require_latin: bool) -> bool {
+    let t = trim_term(term);
+    let chars = t.chars().count();
+    let words: Vec<&str> = t.split_whitespace().collect();
+    if !(2..=40).contains(&chars) || words.is_empty() || words.len() > 3 {
+        return false;
+    }
+    if require_latin && !t.chars().any(|c| c.is_ascii_alphabetic()) {
+        return false;
+    }
+    let latin = t.chars().any(|c| c.is_ascii_alphabetic());
+    let cyrillic = t.chars().any(|c| ('\u{400}'..='\u{4ff}').contains(&c));
+    if latin && cyrillic {
+        return false; // mixed compounds like "TCP-соединении" are prose, not spelling hints
+    }
+    let first = words[0].to_lowercase();
+    !GLOSSARY_STOP.contains(&first.as_str())
+}
+
+fn push_marked(text: &str, out: &mut Vec<(String, u8)>) {
+    for part in text.split('`').skip(1).step_by(2) {
+        let t = trim_term(part);
+        if !part.contains('\n') && glossary_ok(t, false) {
+            out.push((t.to_string(), 3));
+        }
+    }
+    for part in text.split("**").skip(1).step_by(2) {
+        let t = trim_term(part);
+        if !part.contains('\n') && glossary_ok(t, false) {
+            out.push((t.to_string(), 3));
+        }
+    }
+}
+
+fn push_auto_terms(text: &str, out: &mut Vec<(String, u8)>) {
+    push_marked(text, out);
+    for line in text.lines() {
+        let trimmed = line.trim_start();
+        if let Some(rest) = trimmed.strip_prefix('#') {
+            let rest = rest.trim_start_matches('#').trim();
+            if trimmed.starts_with("# ") || trimmed.starts_with("## ") || trimmed.starts_with("### ") {
+                let heading = rest.trim_end_matches('#').trim();
+                if glossary_ok(heading, false) && heading.split_whitespace().count() <= 2 {
+                    out.push((heading.to_string(), 2));
+                }
+            }
+        }
+        for word in line.split_whitespace() {
+            let w = trim_term(word);
+            if glossary_ok(w, true) && w.chars().any(|c| c.is_ascii_alphabetic()) {
+                if tech_token(w) {
+                    out.push((w.to_string(), 2));
+                } else if w.chars().next().is_some_and(|c| c.is_ascii_uppercase()) {
+                    // A single capital is weak evidence; a name repeated twice still counts.
+                    out.push((w.to_string(), 1));
+                }
+            }
+        }
+    }
+}
+
+/// Glossary terms extracted from the loaded notes and documents: explicit code/bold/headings,
+/// tech tokens with digits/symbols/camelCase, and names mentioned more than once.
+fn auto_glossary(nodes: &[&Node]) -> Vec<String> {
+    use std::collections::HashMap;
+    let mut terms: HashMap<String, (String, usize, u32)> = HashMap::new();
+    let mut order = 0usize;
+    for node in nodes {
+        let mut texts: Vec<&str> = vec![node.notes.as_str()];
+        texts.extend(node.files.iter().map(|(_, t)| t.as_str()));
+        for text in texts {
+            let mut found = Vec::new();
+            push_auto_terms(text, &mut found);
+            for (term, weight) in found {
+                let key = term.to_lowercase();
+                let e = terms.entry(key).or_insert_with(|| {
+                    order += 1;
+                    (term.clone(), order, 0)
+                });
+                e.2 = e.2.saturating_add(u32::from(weight));
+                // A heading or code spelling beats a lowercase prose mention seen earlier.
+                if !e.0.chars().any(char::is_uppercase) && term.chars().any(char::is_uppercase) {
+                    e.0 = term;
+                }
+            }
+        }
+    }
+    let mut ranked: Vec<(String, usize, u32)> = terms.into_values().filter(|(t, _, score)| *score >= 2 || tech_token(t)).collect();
+    ranked.sort_by(|a, b| b.2.cmp(&a.2).then(a.1.cmp(&b.1)));
+    ranked.into_iter().take(80).map(|(t, _, _)| t).collect()
 }
 
 #[cfg(test)]
@@ -659,5 +895,50 @@ mod tests {
         assert!(a.corpus.iter().any(|c| c.name == "a/b/deep.md" && c.text == "глубокий текст"));
         assert!(a.corpus.iter().any(|c| c.name == "top.txt"));
         assert!(!a.corpus.iter().any(|c| c.name.contains(".text")), "the extraction cache is not a document");
+    }
+
+    #[test]
+    fn exam_mode_is_isolated_and_has_its_own_focus() {
+        let root = tempfile::tempdir().unwrap();
+        let profile = root.path().join("profile");
+        write(&profile.join("context.md"), "Секрет профиля");
+        write(&profile.join("meta.json"), r#"{"glossary":["ProfileTerm"]}"#);
+        let folder = root.path().join("folders/subject");
+        write(&folder.join("context.md"), "Материалы предмета");
+        write(&folder.join("meta.json"), r#"{"title":"Базы данных"}"#);
+        write(&folder.join("calls/2026-01-01-1000-old/summary.md"), "Старый звонок");
+        let call = folder.join("calls/2026-12-15-1200-exam");
+        write(&call.join("context.md"), "Вопрос теста");
+        write(&call.join("meta.json"), r#"{"title":"Экзамен","mode":"exam","stage":"hr"}"#);
+        let a = assemble(&profile, Some(&call), "Старый userContext", &["BaseTerm".into()]);
+        assert!(!a.text.contains("Секрет профиля") && !a.text.contains("Старый звонок") && !a.text.contains("about_user"));
+        assert!(a.text.contains("<company name=\"Базы данных\">") && a.text.contains("Вопрос теста"));
+        assert!(a.text.contains("<this_call title=\"Экзамен\" mode=\"exam\">"), "{}", a.text);
+        assert!(a.text.contains("Exam / online test:"), "{}", a.text);
+        assert!(!a.text.contains("HR screen"), "interview stage must not leak into an exam");
+        assert_eq!(a.glossary, Vec::<String>::new());
+        let interview = a.key;
+        write(&call.join("meta.json"), r#"{"title":"Экзамен","mode":"interview","stage":"hr"}"#);
+        let b = assemble(&profile, Some(&call), "Старый userContext", &["BaseTerm".into()]);
+        assert_ne!(interview, b.key);
+        assert!(b.text.contains("<about_user>") && b.text.contains("stage=\"hr\""), "{}", b.text);
+    }
+
+    #[test]
+    fn auto_glossary_collects_terms_from_materials() {
+        let root = tempfile::tempdir().unwrap();
+        let folder = root.path().join("folders/db");
+        write(&folder.join("meta.json"), r#"{"title":"DB","glossary":["SQL"]}"#);
+        write(&folder.join("context.md"), "redis и PostgreSQL, `Active Record` и **B-tree**.\n# Kafka\nKafka и Redis, Redis.\n# Kafka\n# Redis\n");
+        write(&folder.join("files/notes.md"), "PostgreSQL и Q2. Обычный текст про the и this.\n");
+        write(&folder.join("files/other.md"), "p95 и IDEF0.\n");
+        let call = folder.join("calls/2026-12-15-1200-call");
+        write(&call.join("meta.json"), r#"{"title":"Звонок"}"#);
+        let a = assemble(&root.path().join("profile"), Some(&call), "", &[]);
+        assert!(a.glossary.contains(&"SQL".into()));
+        for term in ["PostgreSQL", "Active Record", "B-tree", "Kafka", "Redis", "Q2", "p95", "IDEF0"] {
+            assert!(a.glossary.iter().any(|g| g == term), "{term} missing from {:?}", a.glossary);
+        }
+        assert!(!a.glossary.iter().any(|g| g.eq_ignore_ascii_case("the")));
     }
 }

@@ -386,6 +386,7 @@ salary or conditions named, plans and reasons given; one item per claim. \
 ## О собеседнике — facts learned about the other side, the company and the role. \
 ## Что ответить лучше — for each question where the user's answer was weak, wrong or incomplete: \
 what the user said, what was missing, and a better answer of two or three sentences the user can reuse. \
+The better answer may use only facts the user actually gave or general advice; never invent experience, projects or numbers. \
 ## Оценка ответов — one line per question the user answered: the question in a few words, then structure, specifics and numbers, \
 each rated «хорошо», «средне» or «слабо», and one short reason. \
 ## Письмо-благодарность — a short thank-you email from the user to the other side, in the language of the call, \
@@ -393,6 +394,7 @@ mentioning one or two concrete topics of the call and the agreed next step; no p
 ## Добавить в профиль — facts about the user that came up in the call and are not in <about_user> or the documents yet \
 (a project, a number, a skill, a preference): one fact per line as \"- <fact>\", in the user's language, written as a note about the user. \
 Text under the headings is in the language of the call, except «Добавить в профиль». \
+If the context says this was an exam (<this_call mode=\"exam\">), use only «Темы», «Вопросы и ответы», «Что ответить лучше» and «Оценка ответов»; skip the interlocutor, thank-you letter and profile headings. \
 At most 900 words. Skip a section with nothing in it, heading included. No preamble.";
 
 /// The "question" of «Мои вопросы»: what the user could ask the other side now.
