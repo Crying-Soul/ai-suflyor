@@ -430,7 +430,22 @@ async fn run(mut cfg: Config, config_path: Option<PathBuf>) -> Result<()> {
     // the model takes seconds, and file/PDF extraction must not delay it.
     let queue = Arc::new(SttQueue::default());
     let stt = stt_worker::spawn(&cfg, shared.clone(), queue.clone())?;
-    let streams = StreamSet::start(&cfg, &shared, &queue, record_dir.as_deref())?;
+    let streams = match StreamSet::start(&cfg, &shared, &queue, record_dir.as_deref()) {
+        Ok(s) => s,
+        Err(e) => {
+            // The STT thread may already own a loaded whisper/CUDA context: stop it before returning
+            // instead of letting process teardown race a live worker (access violation on Windows).
+            queue.close();
+            let deadline = std::time::Instant::now() + std::time::Duration::from_secs(2);
+            while !stt.is_finished() && std::time::Instant::now() < deadline {
+                tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+            }
+            drop(shared);
+            drop(tx);
+            let _ = tokio::time::timeout(std::time::Duration::from_secs(1), writer).await;
+            return Err(e);
+        }
+    };
 
     // Before any Claude Code session creates its temp dir (sweep removes this pid's dirs).
     llm::claude_code::sweep_temp_dirs();
@@ -444,19 +459,43 @@ async fn run(mut cfg: Config, config_path: Option<PathBuf>) -> Result<()> {
     }
 
     // stdin reader: commands from the UI. EOF means the UI died -> shut down.
+    const MAX_COMMAND_LINE: usize = 256 * 1024;
+    // stdin is a pipe from the UI: read errors do not clear on their own, so a persistent
+    // failure must shut the core down instead of spinning on next_line().
+    let mut read_errors = 0u32;
     let mut lines = BufReader::new(tokio::io::stdin()).lines();
     loop {
         tokio::select! {
             line = lines.next_line() => {
-                let Some(line) = line? else { info!("stdin closed, shutting down"); break; };
+                let line = match line {
+                    Ok(Some(line)) => {
+                        read_errors = 0;
+                        line
+                    }
+                    Ok(None) => { info!("stdin closed, shutting down"); break; }
+                    Err(e) => {
+                        read_errors += 1;
+                        warn!("stdin: {e}");
+                        if read_errors >= 5 {
+                            error!("stdin keeps failing, shutting down");
+                            break;
+                        }
+                        let _ = tx.send(Event::Error { message: "не удалось прочитать команду: некорректный ввод".into(), kind: None });
+                        continue;
+                    }
+                };
                 if line.trim().is_empty() { continue; }
+                if line.len() > MAX_COMMAND_LINE {
+                    let _ = tx.send(Event::Error { message: format!("команда слишком длинная ({} байт)", line.len()), kind: None });
+                    continue;
+                }
                 match serde_json::from_str::<Command>(&line) {
                     Ok(Command::Shutdown) => break,
                     Ok(Command::ReloadLlm { anthropic_api_key, llm_api_key }) => if let Err(e) = reload_llm(&mut cfg, config_path.as_deref(), (anthropic_api_key, llm_api_key), &shared) {
                         let _ = tx.send(Event::Error { message: format!("настройки не применились: {e:#}"), kind: None });
                     },
                     Ok(cmd) => handle(cmd, &cfg, &shared),
-                    Err(e) => { let _ = tx.send(Event::Error { message: format!("bad command {line:?}: {e}"), kind: None }); }
+                    Err(e) => { let _ = tx.send(Event::Error { message: format!("bad command: {e}"), kind: None }); }
                 }
             }
             _ = tokio::signal::ctrl_c() => break,
@@ -565,28 +604,36 @@ fn handle(cmd: Command, cfg: &Config, shared: &Arc<Shared>) {
             shared.answerer().ask(shared, trigger, Some((text.to_string(), None)), None);
         }
         Command::ToggleModel => shared.update_status(|s| s.model = if s.model == cfg.model { cfg.alt_model.clone() } else { cfg.model.clone() }),
-        Command::Set { auto, answer_mode, translate, mute_me, mute_them } => shared.update_status(|s| {
-            if let Some(t) = translate {
-                if t && !s.translate
-                    && let Some(tr) = shared.translator()
-                {
-                    tr.warm();
+        Command::Set { auto, answer_mode, translate, mute_me, mute_them } => {
+            shared.update_status(|s| {
+                if let Some(t) = translate {
+                    if t && !s.translate
+                        && let Some(tr) = shared.translator()
+                    {
+                        tr.warm();
+                    }
+                    s.translate = t;
                 }
-                s.translate = t;
-            }
+                if let Some(m) = mute_me {
+                    s.mute_me = m;
+                }
+                if let Some(m) = mute_them {
+                    s.mute_them = m;
+                }
+                if let Some(a) = auto {
+                    s.auto = a;
+                }
+                if let Some(m) = answer_mode {
+                    s.answer_mode = m;
+                }
+            });
             if let Some(m) = mute_me {
-                s.mute_me = m;
+                info!("mic me {}", if m { "muted" } else { "unmuted" });
             }
             if let Some(m) = mute_them {
-                s.mute_them = m;
+                info!("mic them {}", if m { "muted" } else { "unmuted" });
             }
-            if let Some(a) = auto {
-                s.auto = a;
-            }
-            if let Some(m) = answer_mode {
-                s.answer_mode = m;
-            }
-        }),
+        }
         Command::Clear => {
             shared.transcript.lock().unwrap().clear();
             answer::Answerer::forget_notes(shared);

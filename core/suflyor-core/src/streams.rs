@@ -109,6 +109,7 @@ fn supervise(speaker: &Speaker, source: &Source, shared: &Arc<Shared>, queue: &A
         let capture = match audio::start(source.clone(), speaker.as_str()) {
             Ok(c) => c,
             Err(e) => {
+                warn!("[{}] capture on failed, retry in {} s: {e:#}", speaker.as_str(), RETRY_DELAY.as_secs());
                 set_capture_status(
                     shared,
                     *speaker,
@@ -118,6 +119,7 @@ fn supervise(speaker: &Speaker, source: &Source, shared: &Arc<Shared>, queue: &A
                 continue;
             }
         };
+        info!("[{}] capture on: {}", speaker.as_str(), capture.description);
         set_capture_status(shared, *speaker, CaptureStatus { state: CaptureState::Running, source: capture.description.clone(), error: None });
         let silero = match Silero::new(&vad.model) {
             Ok(s) => Some(s),
@@ -138,10 +140,12 @@ fn supervise(speaker: &Speaker, source: &Source, shared: &Arc<Shared>, queue: &A
                 let _ = shared.events.send(Event::Error { message: format!("{who}: {e}, перезапускаю захват"), kind: None });
             }
             let error = failure.map_or_else(|| "capture stopped, restarting".into(), |e| format!("{e}, restarting"));
+            warn!("[{}] capture off, retry in {} s: {error}", speaker.as_str(), RETRY_DELAY.as_secs());
             set_capture_status(shared, *speaker, CaptureStatus { state: CaptureState::Error, source: format!("{source:?}"), error: Some(error) });
             sleep_unless_stopped(RETRY_DELAY, stop);
         }
     }
+    info!("[{}] capture off (shutdown)", speaker.as_str());
     if let Some(w) = writer {
         let _ = w.finalize();
     }
