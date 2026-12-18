@@ -234,7 +234,7 @@ fn contexts(cfg: &Config, profile: &Path, call: Option<&Path>) -> Contexts {
     let place = call.map_or_else(|| profile.to_path_buf(), Path::to_path_buf);
     let cached = brief::cached(&place, &a.key);
     let (full, quick) = brief::systems(&a, cached.as_deref(), cfg.two_tier);
-    let corpus = if brief::stands_in(&a, cfg.two_tier) { rag::Index::build(std::mem::take(&mut a.corpus)) } else { rag::Index::default() };
+    let corpus = if brief::searchable(&a, cfg.two_tier) { rag::Index::build(std::mem::take(&mut a.corpus)) } else { rag::Index::default() };
     Contexts { full, quick, tokens: a.tokens(), corpus }
 }
 

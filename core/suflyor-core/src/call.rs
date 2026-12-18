@@ -282,14 +282,14 @@ pub fn apply(cfg: &Config, shared: &Arc<Shared>, dir: Option<&Path>) {
         warnings: a.warnings.clone(),
     };
     let place = dir.map_or_else(|| cfg.profile_dir(), Path::to_path_buf);
+    let searchable = brief::searchable(&a, answerer.has_quick());
     let key = a.key.clone();
     let cached = brief::cached(&place, &key);
     // A current brief is part of the systems below: a large context gets the brief in place of the
     // files (the notes stay verbatim), a small one keeps everything and lends only the prepared answers.
     let (full, quick) = brief::systems(&a, cached.as_deref(), answerer.has_quick());
-    // The corpus is searched per question (`rag`) only when a brief stands in for the files;
-    // otherwise the files are already in the system prompt.
-    let searchable = large;
+    // The corpus is searched per question (`rag`) when a brief stands in for the files, and also
+    // when some documents were skipped by the context budget (they are absent from the prompt).
     *shared.corpus.write().unwrap() = if searchable { rag::Index::build(std::mem::take(&mut a.corpus)) } else { rag::Index::default() };
     if let Some(p) = cached.as_deref().and_then(brief::prepared) {
         add_part(&mut ev, PREPARED_PART, p);

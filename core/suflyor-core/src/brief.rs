@@ -76,6 +76,12 @@ pub fn stands_in(a: &crate::context::Assembled, quick: bool) -> bool {
     quick && a.tokens() >= MIN_TOKENS
 }
 
+/// The RAG index is needed when a brief stands in for the files or when the context budget
+/// skipped documents that must still be searchable (also with the quick tier off).
+pub fn searchable(a: &crate::context::Assembled, quick: bool) -> bool {
+    stands_in(a, quick) || a.skipped > 0
+}
+
 /// The system context of each tier for `a` with a current `brief`, as `call::apply` hands them
 /// over. Small context: both tiers read everything (a brief only lends its prepared answers).
 /// Large: both read the notes plus the brief standing in for the files; until the brief is built
@@ -161,5 +167,9 @@ mod tests {
         assert!(quick.contains("<brief>") && !quick.contains("<prepared_answers>"), "{quick}");
         assert!(stands_in(&large, true));
         assert!(!stands_in(&large, false), "no quick tier: no brief path");
+        assert!(searchable(&large, true));
+        assert!(!searchable(&large, false), "a large context with all files in the prompt needs no index");
+        let skipped = crate::context::Assembled { skipped: 1, ..Default::default() };
+        assert!(searchable(&skipped, false), "skipped documents stay searchable without the quick tier");
     }
 }

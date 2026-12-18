@@ -504,24 +504,64 @@ pub fn question(segs: &[FinalSegment]) -> (String, Option<u64>) {
     (text, Some(v[start].t_ms))
 }
 
-/// Retrieval query: the question plus up to `hist` segments outside it. History closes
-/// deixis («а вы там…») without an LLM rewrite — BM25 loses more from paraphrase than it
-/// gains (arXiv 2609.36700). `hist` = 2 normally, wider as a fallback when retrieval is empty.
+/// Query rewrite without an extra LLM call: canonicalize STT spellings and drop fillers in the
+/// question, keep recent history when the question is a follow-up (deictic or very short), and
+/// keep only one line of history for a self-contained question. `hist` > 2 is the wide fallback
+/// used when retrieval finds nothing.
 pub fn retrieval_query(segs: &[FinalSegment], question: &str, hist: usize) -> String {
-    let mut parts: Vec<&str> = if question.is_empty() { Vec::new() } else { vec![question] };
+    let q = textproc::canonicalize_stt(&textproc::strip_disfluencies(question.trim()));
+    let follow = q.is_empty() || is_follow_up(&q);
+    let limit = if hist > 2 || follow { hist } else { hist.min(1) };
+    let mut parts: Vec<String> = if q.is_empty() { Vec::new() } else { vec![q.clone()] };
     let mut added = 0;
     for s in sorted(segs).iter().rev() {
-        if added >= hist {
+        if added >= limit {
             break;
         }
-        let t = s.text.as_str();
-        if t.is_empty() || question.contains(t) {
+        let t = textproc::canonicalize_stt(s.text.trim());
+        if t.is_empty() || q.contains(&t) || parts.iter().any(|p| p == &t) {
             continue;
         }
         parts.push(t);
         added += 1;
     }
     parts.join(" ")
+}
+
+/// A short or deictic question that needs the previous turns to resolve its referent.
+fn is_follow_up(q: &str) -> bool {
+    let n = textproc::normalize(q);
+    let words: Vec<&str> = n.split_whitespace().collect();
+    const CONNECTORS: &[&str] = &["а", "и", "но", "то", "есть", "еще", "ещё", "also", "and", "but", "so"];
+    const DEIXIS: &[&str] = &[
+        "это",
+        "этот",
+        "эта",
+        "эти",
+        "этом",
+        "этого",
+        "там",
+        "тут",
+        "он",
+        "она",
+        "они",
+        "его",
+        "ее",
+        "её",
+        "их",
+        "it",
+        "its",
+        "that",
+        "this",
+        "these",
+        "those",
+        "they",
+        "them",
+        "their",
+        "he",
+        "she",
+    ];
+    words.len() <= 2 || words.first().is_some_and(|w| CONNECTORS.contains(w)) || words.iter().any(|w| DEIXIS.contains(w))
 }
 
 /// What the turn says about the screen.
@@ -607,6 +647,12 @@ mod tests {
         assert_eq!(retrieval_query(&segs, &q, 0), q);
         // empty question (hotkey ask): history alone
         assert_eq!(retrieval_query(&segs, "", 2), "А Postgres? Да, два года.");
+        // a self-contained question takes only the immediate turn unless the wide fallback asks for more
+        let q2 = "Как устроены партиции Kafka?";
+        assert_eq!(retrieval_query(&segs, q2, 2), "Как устроены партиции Kafka? А Postgres?");
+        assert_eq!(retrieval_query(&segs, q2, 8), "Как устроены партиции Kafka? А Postgres? Да, два года. Работали с Kubernetes?");
+        // canonical STT spellings and fillers are cleaned in the query
+        assert_eq!(retrieval_query(&[], "Э, какой у нас пэ девяносто пять?", 2), "Какой у нас p95?");
     }
 }
 

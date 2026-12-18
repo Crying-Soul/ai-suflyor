@@ -336,7 +336,7 @@ fn main() -> Result<()> {
                 "корпус: {} чанков из {} файлов; поиск в turn: {}",
                 a.corpus.len(),
                 files,
-                if brief::stands_in(&a, cfg.two_tier) { "вкл" } else { "выкл" }
+                if brief::searchable(&a, cfg.two_tier) { "вкл" } else { "выкл" }
             );
             for w in &a.warnings {
                 eprintln!("{w}");
