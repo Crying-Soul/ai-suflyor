@@ -208,13 +208,7 @@ impl OpenAiSession {
             return Err(super::fail(ErrorKind::Other, "no model name: set it in Settings → Ответы"));
         }
         let user = Msg { assistant: false, text: turn.text.clone(), image: turn.image.as_deref().map(|b| Arc::from(image_url(b))) };
-        let auth = match self.authorization().await {
-            Ok(a) => a,
-            Err(e) => {
-                self.history.push(user);
-                return Err(e);
-            }
-        };
+        let auth = self.authorization().await?;
         let body = self.body_with(model, &self.messages_with(Some(&user)));
         let resp = match self.send(&body, auth.as_deref()).await {
             // A model without vision: once told, every later turn goes without images.
@@ -222,28 +216,12 @@ impl OpenAiSession {
                 warn!("{}: request with an image refused ({e:#}), sending it without", self.provider.id);
                 self.vision = false;
                 let body = self.body_with(model, &self.messages_with(Some(&user)));
-                match self.send(&body, auth.as_deref()).await {
-                    Ok(r) => r,
-                    Err(e) => {
-                        self.history.push(user);
-                        return Err(e);
-                    }
-                }
+                self.send(&body, auth.as_deref()).await?
             }
-            Err(e) => {
-                self.history.push(user);
-                return Err(e);
-            }
-            Ok(r) => r,
+            r => r?,
         };
-        let answer = match read_stream(resp.bytes_stream(), out).await {
-            Ok(a) => a,
-            Err(e) => {
-                self.history.push(user);
-                return Err(e);
-            }
-        };
-        // Commit only a finished turn: a cancelled future drops the local `user` and leaves no orphan.
+        let answer = read_stream(resp.bytes_stream(), out).await?;
+        // Commit only a finished turn: failures and a cancelled future leave no orphan user turn.
         self.history.push(user);
         if !answer.is_empty() {
             self.history.push(Msg { assistant: true, text: answer, image: None });

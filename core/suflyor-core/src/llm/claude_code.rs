@@ -206,12 +206,21 @@ impl CodeSession {
     }
 
     async fn send(&mut self, v: Value) -> Result<()> {
-        let p = self.proc.as_mut().context("claude code is not running")?;
-        let mut line = serde_json::to_vec(&v)?;
-        line.push(b'\n');
-        p.stdin.write_all(&line).await?;
-        p.stdin.flush().await?;
-        Ok(())
+        let res = async {
+            let p = self.proc.as_mut().context("claude code is not running")?;
+            let mut line = serde_json::to_vec(&v)?;
+            line.push(b'\n');
+            p.stdin.write_all(&line).await?;
+            p.stdin.flush().await?;
+            anyhow::Ok(())
+        }
+        .await;
+        if res.is_err() {
+            // A dead child cannot accept the next turn: let prepare() spawn a fresh process.
+            self.proc = None;
+            self.fresh = true;
+        }
+        res
     }
 
     async fn next(&mut self) -> Result<Value> {

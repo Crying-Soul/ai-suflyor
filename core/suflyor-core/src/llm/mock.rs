@@ -23,13 +23,28 @@ pub struct MockSession {
     pub warm_stall: bool,
     /// The system prompt `set_system` last put here (test assertions read it).
     pub system: Arc<Mutex<String>>,
+    /// The system prompt active at each `ask`.
+    pub systems: Arc<Mutex<Vec<String>>>,
     fresh: bool,
 }
 
 impl MockSession {
     pub fn new(delay: Duration, reply: Vec<&'static str>, stall: usize) -> (MockSession, Seen) {
         let seen = Seen::default();
-        (MockSession { delay, reply, stall, seen: seen.clone(), fail: false, warm_stall: false, system: Default::default(), fresh: true }, seen)
+        (
+            MockSession {
+                delay,
+                reply,
+                stall,
+                seen: seen.clone(),
+                fail: false,
+                warm_stall: false,
+                system: Default::default(),
+                systems: Default::default(),
+                fresh: true,
+            },
+            seen,
+        )
     }
 
     pub fn prepare(&mut self) -> bool {
@@ -53,6 +68,7 @@ impl MockSession {
     }
 
     pub async fn ask(&self, turn: &Turn, out: &mut (dyn FnMut(Chunk) + Send)) -> Result<()> {
+        self.systems.lock().unwrap().push(self.system.lock().unwrap().clone());
         let n = {
             let mut seen = self.seen.lock().unwrap();
             seen.push((turn.text.clone(), turn.image.is_some()));

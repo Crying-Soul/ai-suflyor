@@ -145,11 +145,11 @@ impl ApiSession {
             read_stream(resp.bytes_stream(), out).await
         }
         .await;
-        // Commit only a finished/errored turn: a cancelled future drops `user` with the local messages,
-        // so an orphan user turn does not pollute the next follow-up.
-        self.messages.push(user);
+        // Commit only a finished turn: an error or a cancelled future leaves no orphan user turn.
+        // The tier restores its transcript cursor, so the next ask resends these segments.
         match result {
             Ok(answer) => {
+                self.messages.push(user);
                 if !answer.is_empty() {
                     self.messages.push(json!({"role": "assistant", "content": [{"type": "text", "text": answer}]}));
                 }
@@ -189,9 +189,10 @@ pub(super) async fn post(make: impl Fn() -> reqwest::RequestBuilder, who: &str) 
     }
 }
 
-/// `retry-after` in seconds (the API sends whole seconds).
+/// `retry-after` in seconds (the API sends whole seconds); a malformed value uses the backoff.
 fn retry_after(h: &reqwest::header::HeaderMap) -> Option<Duration> {
-    h.get("retry-after")?.to_str().ok()?.trim().parse::<f64>().ok().map(Duration::from_secs_f64)
+    let secs: f64 = h.get("retry-after")?.to_str().ok()?.trim().parse().ok()?;
+    (secs.is_finite() && secs >= 0.0).then(|| Duration::from_secs_f64(secs.min(3_600.0)))
 }
 
 /// Reads an SSE answer stream, passing text deltas and usage to `out`; returns the whole text.
