@@ -38,7 +38,7 @@ jobs:
           "SPIRV_PREFIX=$env:RUNNER_TEMP\spirv-install" >> $env:GITHUB_ENV
       - name: Build ggml-vulkan.dll
         run: ./scripts/build-vulkan.ps1 -WhisperTag ${{ inputs.whisper_tag }}
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: whisper-vulkan-${{ inputs.whisper_tag }}-x64
           path: release/whisper-vulkan-*.zip
