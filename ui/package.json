@@ -20,15 +20,15 @@
     "dist:mac": "bash ../scripts/get-whisper-macos.sh && MACOSX_DEPLOYMENT_TARGET=14.2 npm run core && node scripts/build.mjs --dist && electron-builder --mac dmg --arm64 --publish never"
   },
   "devDependencies": {
-    "@biomejs/biome": "^2.6.10",
+    "@biomejs/biome": "^2.6.12",
     "@types/node": "^26.6.11",
-    "electron": "^45.7.0",
+    "electron": "^45.8.2",
     "electron-builder": "^26.18.0",
     "electron-updater": "^6.8.11",
     "esbuild": "^0.28.2",
     "gifenc": "^1.0.3",
     "resedit": "^3.1.1",
-    "typescript": "^7.0.2"
+    "typescript": "^7.1.2"
   },
   "build": {
     "appId": "local.suflyor",
